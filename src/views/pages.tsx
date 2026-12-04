@@ -187,6 +187,62 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible, pro
   );
 };
 
+/** Plain names of the result codes, as in the approved Decision Tables. */
+const CODE_NAMES: Record<string, string> = {
+  H1: "compliant", H2: "compliant with conditions", D1: "not enough Shariah information yet", D2: "unresolved Shariah concern",
+  D3: "discouraged: branding, perception or speculative use", D4: "leans towards a haram business, below the limit",
+  D5: "proven fraud, manipulation or deception", R1: "interest (riba)", R2: "derivatives and leverage",
+  R3: "gambling, loot boxes, prediction and decision markets", R4: "prohibited business, content or hype-token sales",
+  R5: "too much haram income reaches the token", R7: "not an asset (not m\u0101l)", S1: "check the company",
+};
+const CONFIDENCE_WHY: Record<string, string> = {
+  High: "every deciding fact comes from a primary source it read",
+  Medium: "at least one deciding fact rests on a secondary source",
+  Low: "a deciding fact could not be found, or the sources disagree",
+};
+const resultPhrase = (status?: string | null, code?: string | null) =>
+  status ? `${status}${code ? ` (${code}${CODE_NAMES[code] ? `: ${CODE_NAMES[code]}` : ""})` : ""}` : "no status";
+
+/** One plain paragraph saying how the result was reached, built from the draft's own data. */
+const InShort = ({ r, checks, decidingText }: { r: Row; checks: Row[]; decidingText: string | null }) => {
+  const deciding = checks.find((c) => c.check_id === r.deciding_check);
+  const answer = String(deciding?.answer ?? "yes");
+  const q = decidingText ? ` ("${decidingText}")` : "";
+  const how = decidingText?.startsWith("Otherwise")
+    ? `because no earlier question in the ${r.class ?? ""} table applied, so its last line, ${r.deciding_check}, gives this result`
+    : answer === "not_found"
+      ? `because the AI Analyst could not find the facts for ${r.deciding_check}${q}`
+      : `because the AI Analyst answered ${answer === "no" ? "No" : "Yes"} to ${r.deciding_check}${q}`;
+  const old = r.old_status
+    ? `The old system said ${resultPhrase(r.old_status, r.old_code)}, so the result ${r.old_status === r.status ? "is the same" : "has changed"}.`
+    : "The old system had no status for this token.";
+  return (
+    <p class="inshort">
+      <b>In short:</b> the engine reached <b>{resultPhrase(r.status, r.code)}</b> {how}. {old}{" "}
+      This is a {r.review_type === "Re-review" ? "re-review" : "first review"}. The AI Analyst's confidence is {String(r.confidence ?? "").toLowerCase()}
+      {CONFIDENCE_WHY[r.confidence] ? `: ${CONFIDENCE_WHY[r.confidence]}` : ""}.
+    </p>
+  );
+};
+
+/** The AI Analyst's plain-language report for the Scholar. */
+const Briefing = ({ json }: { json: string | null }) => {
+  let b: { project?: string; token?: string; findings?: string[]; uncertain?: string[]; reasoning?: string } | null = null;
+  try { b = json ? JSON.parse(json) : null; } catch { b = null; }
+  if (!b) return <p class="empty">This draft was written before briefings were required. Read the answers below, or return it with a note to get a briefing.</p>;
+  return (
+    <div class="briefing">
+      <h3>About the project</h3><p>{b.project}</p>
+      <h3>About the token</h3><p>{b.token}</p>
+      <h3>What the AI Analyst found</h3><ul>{(b.findings ?? []).map((f) => <li>{f}</li>)}</ul>
+      {(b.uncertain ?? []).length > 0 && <><h3>What remains uncertain</h3><ul>{(b.uncertain ?? []).map((f) => <li>{f}</li>)}</ul></>}
+      <h3>Why this result</h3><p>{b.reasoning}</p>
+    </div>
+  );
+};
+
+const ANSWER_LABEL: Record<string, string> = { yes: "Yes", no: "No", not_found: "Not found" };
+
 export const RulingPage = ({ r, checks, changes, previous, isOpen, questions, decidingText, publicText = null, published = false }: {
   r: Row; checks: Row[]; changes: Change[] | null; previous: Row | null; isOpen: boolean; questions: Row[]; decidingText: string | null;
   publicText?: Row | null; published?: boolean;
@@ -201,16 +257,17 @@ export const RulingPage = ({ r, checks, changes, previous, isOpen, questions, de
         <div><span class="muted">New draft</span><br /><Status status={r.status} code={r.code} big /></div>
         <div style="margin-left:auto"><Comparison r={r} /></div>
       </div>
-      <table class="kv">
-        <tbody>
-          {r.earlier_status && <tr><td>Earlier published</td><td>{r.earlier_status}</td></tr>}
-          <tr><td>Decided by</td><td><b>{r.deciding_check}</b>{decidingText && <><br /><span class="muted">{decidingText}</span></>}</td></tr>
-          <tr><td>Confidence</td><td>{r.confidence}</td></tr>
-          <tr><td>Review</td><td>{r.review_type} · class {r.class ?? ""} · criteria {r.criteria_version}</td></tr>
-          {previous && <tr><td>Earlier ruling</td><td><Status status={previous.status} code={previous.code} /></td></tr>}
-          <tr><td>Public card</td><td><a href={`/desk/rulings/${r.id}/card`}>See the card as users will</a>{r.card_url && <> · <a href={r.card_url}>Ruling report</a></>}</td></tr>
-        </tbody>
-      </table>
+      <InShort r={r} checks={checks} decidingText={decidingText} />
+      <p class="meta">
+        {r.earlier_status && <>Earlier published: {r.earlier_status} · </>}
+        {previous && <>Earlier ruling: <Status status={previous.status} code={previous.code} /> · </>}
+        Table {r.class ?? ""} · criteria {r.criteria_version} · <a href={`/desk/rulings/${r.id}/card`}>See the card as users will</a>
+        {r.card_url && <> · <a href={r.card_url}>Ruling report</a></>}
+      </p>
+    </Section>
+
+    <Section cls="s-brief" title="AI Analyst's briefing" hint="A plain-language report from the AI Analyst, to help you decide. It is never shown to users.">
+      <Briefing json={r.briefing ?? null} />
     </Section>
 
     {publicText && (
@@ -279,7 +336,7 @@ export const RulingPage = ({ r, checks, changes, previous, isOpen, questions, de
           {checks.map((c) => (
             <tr>
               <td><b>{c.check_id}</b>{c.question && <><br /><span class="muted">{c.question}</span></>}</td>
-              <td>{c.answer}</td><td>{c.evidence ?? ""}</td>
+              <td><span class={`ans ans-${c.answer}`}>{ANSWER_LABEL[c.answer] ?? c.answer}</span></td><td>{c.evidence ?? ""}</td>
               <td>{c.source_url ? <a href={c.source_url}>source</a> : ""}</td>
             </tr>
           ))}

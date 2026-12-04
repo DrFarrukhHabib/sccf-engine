@@ -10,7 +10,14 @@ const db = env.DB;
 const auth = { Authorization: "Bearer test-analyst-key", "Content-Type": "application/json" };
 const call = (path: string, init: RequestInit = {}) => app.request(path, { ...init, headers: { ...auth, ...(init.headers ?? {}) } }, env);
 const rawPost = (path: string, body: unknown) => call(path, { method: "POST", body: JSON.stringify(body) });
-/** Sample drafts get a cited source for every answer, as the quality floor requires. */
+const SAMPLE_BRIEFING = {
+  project: "The project runs a payments network that lets people send digital dollars between countries.",
+  token: "The token is the network's dollar coin; each coin is backed by cash and short-term reserves held by the issuer.",
+  findings: ["The token pays its holders no interest.", "The issuer keeps the interest earned on its reserves."],
+  uncertain: [],
+  reasoning: "No check in the stablecoin table found interest reaching holders, so the table's last line gives Halal with the spot-exchange condition.",
+};
+/** Sample drafts get a cited source for every answer, as the quality floor requires, and a briefing. */
 const sourced = (b: any) => {
   const answers = { ...(b.answers ?? {}) };
   for (const r of b.rewards ?? []) Object.assign(answers, r.answers);
@@ -18,7 +25,7 @@ const sourced = (b: any) => {
   const evidence = { ...(b.evidence ?? {}) };
   for (const id of Object.keys(answers))
     if (!evidence[id]) evidence[id] = { evidence: `Checked for ${id}`, sourceUrl: `https://example.org/${id}`, accessedAt: "2026-11-25" };
-  return { ...b, evidence };
+  return { ...b, evidence, briefing: b.briefing === undefined ? SAMPLE_BRIEFING : b.briefing };
 };
 const post = (path: string, body: any) => rawPost(path, path === "/analyst/drafts" ? sourced(body) : body);
 
@@ -72,7 +79,7 @@ describe("analyst door", () => {
   });
 
   it("quality floor: refuses a draft resting on fewer than two web sources, or a web source without an access date", async () => {
-    const one = { ...usdcDraft, evidence: { "ZERO-1": { evidence: "Site", sourceUrl: "https://www.circle.com/usdc", accessedAt: "2026-11-25" },
+    const one = { ...usdcDraft, briefing: SAMPLE_BRIEFING, evidence: { "ZERO-1": { evidence: "Site", sourceUrl: "https://www.circle.com/usdc", accessedAt: "2026-11-25" },
       "REWARD-2": { evidence: "Same site", sourceUrl: "https://www.circle.com/usdc", accessedAt: "2026-11-25" } } };
     const r1 = await rawPost("/analyst/drafts", one);
     expect(r1.status).toBe(422);
@@ -155,6 +162,19 @@ describe("analyst door", () => {
     expect((await post("/analyst/questions", { ...goodQuestion, about: "" })).status).toBe(422);
     expect((await post("/analyst/questions", { ...goodQuestion, facts: [] })).status).toBe(422);
     expect((await post("/analyst/questions", { ...goodQuestion, options: ["Only one"] })).status).toBe(422);
+  });
+
+  it("every draft carries a plain-language briefing for the Scholar, stored with the draft", async () => {
+    const none = await post("/analyst/drafts", { ...usdcDraft, briefing: null });
+    expect(none.status).toBe(422);
+    expect(((await none.json()) as any).error).toMatch(/briefing/);
+    const thin = await post("/analyst/drafts", { ...usdcDraft, briefing: { ...SAMPLE_BRIEFING, findings: ["Only one."] } });
+    expect(thin.status).toBe(422);
+    const ok = await post("/analyst/drafts", usdcDraft);
+    expect(ok.status).toBe(201);
+    const { rulingId } = (await ok.json()) as any;
+    const row = await db.prepare("SELECT briefing FROM rulings WHERE id = ?").bind(rulingId).first<{ briefing: string }>();
+    expect(JSON.parse(row!.briefing)).toEqual(SAMPLE_BRIEFING);
   });
 
   it("refuses public text that talks about the review process instead of the token", async () => {
