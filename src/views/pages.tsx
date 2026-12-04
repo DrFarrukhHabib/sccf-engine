@@ -67,17 +67,22 @@ export const QuestionBox = ({ q, back }: { q: Row; back?: string }) => {
   );
 };
 
+/** Sort keys for the desk tables: results by status then code, confidence from High to Low. */
+const STATUS_RANK: Record<string, number> = { Halal: 1, Doubtful: 2, Haram: 3, "Haram: not an asset": 3, "Check the company": 4 };
+const resultKey = (status?: string | null, code?: string | null) => (status ? `${STATUS_RANK[status] ?? 8}-${code ?? ""}` : "9-");
+const CONFIDENCE_RANK: Record<string, string> = { High: "1", Medium: "2", Low: "3" };
+
 const DraftTable = ({ rows, approve = false }: { rows: Row[]; approve?: boolean }) => (
-  <table>
-    <thead><tr><th>Token</th><th>New result</th><th>Old system</th><th>Compared</th><th>Confidence</th><th></th></tr></thead>
+  <table class="sortable">
+    <thead><tr><th data-sortable>Token</th><th data-sortable>New result</th><th data-sortable>Old system</th><th data-sortable>Compared</th><th data-sortable>Confidence</th><th></th></tr></thead>
     <tbody>
       {rows.map((r) => (
         <tr>
-          <td class="token"><a href={`/desk/rulings/${r.id}`}>{r.name} ({r.ticker})</a><br /><span class="muted">{r.review_type === "Re-review" ? "Re-review" : "First review"}</span></td>
-          <td><Status status={r.status} code={r.code} /></td>
-          <td><Status status={r.old_status} code={r.old_code} /></td>
+          <td class="token" data-sort={String(r.name ?? "").toLowerCase()}><a href={`/desk/rulings/${r.id}`}>{r.name} ({r.ticker})</a><br /><span class="muted">{r.review_type === "Re-review" ? "Re-review" : "First review"}</span></td>
+          <td data-sort={resultKey(r.status, r.code)}><Status status={r.status} code={r.code} /></td>
+          <td data-sort={resultKey(r.old_status, r.old_code)}><Status status={r.old_status} code={r.old_code} /></td>
           <td><Comparison r={r} />{r.open_questions > 0 && <><br /><span class="flag">Question waiting</span></>}</td>
-          <td>{r.confidence}</td>
+          <td data-sort={CONFIDENCE_RANK[r.confidence] ?? "9"}>{r.confidence}</td>
           <td class="acts">
             <a class="btn" href={`/desk/rulings/${r.id}`}>Open</a>
             {approve && (
@@ -325,14 +330,14 @@ export const LibraryPage = ({ rows }: { rows: Row[] }) => {
       </div>
       <Section cls="s-lib" title="All approved tokens" count={rows.length}>
         {rows.length === 0 ? <p class="empty">Nothing here.</p> : (
-          <table>
-            <thead><tr><th>Token</th><th>Class</th><th>Result</th><th>Approved</th></tr></thead>
+          <table class="sortable">
+            <thead><tr><th data-sortable>Token</th><th data-sortable>Class</th><th data-sortable>Result</th><th data-sortable>Approved</th></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr>
-                  <td class="token"><a href={`/desk/rulings/${r.ruling_id}`}>{r.name} ({r.ticker})</a><br /><span class="muted">{r.id}</span></td>
+                  <td class="token" data-sort={String(r.name ?? "").toLowerCase()}><a href={`/desk/rulings/${r.ruling_id}`}>{r.name} ({r.ticker})</a><br /><span class="muted">{r.id}</span></td>
                   <td>{r.class}</td>
-                  <td><Status status={r.status} code={r.code} /></td>
+                  <td data-sort={resultKey(r.status, r.code)}><Status status={r.status} code={r.code} /></td>
                   <td>{String(r.approved ?? "").slice(0, 10)}</td>
                 </tr>
               ))}

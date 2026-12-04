@@ -40,6 +40,7 @@ h1{font-size:20pt;margin:8px 0 16px}h2{font-size:16pt;margin:0}h3{font-size:14pt
 .qcard{border-left:5px solid var(--q);background:#fffdf8}
 .qcard .who{font-weight:700;margin:0 0 4px}.qcard .ask{font-size:12.5pt;margin:0 0 6px}
 .qcard .ctx{color:var(--muted);font-size:11pt;margin:0 0 10px}.qcard .ctx p{margin:0 0 6px}.qcard .ctx ul{margin:0 0 8px;padding-left:20px}.qcard .ctx .lbl{font-weight:700;color:var(--ink);margin:8px 0 2px}
+th[data-sortable]{cursor:pointer;user-select:none}th[data-sortable]:hover{color:var(--ink)}th[data-dir=asc]::after{content:" \\25B2";font-size:8pt}th[data-dir=desc]::after{content:" \\25BC";font-size:8pt}
 .acts{white-space:nowrap}.acts form.inline{display:inline;margin:0 0 0 6px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}
 .chip{font:inherit;font-size:11pt;cursor:pointer;padding:8px 14px;border-radius:10px;border:2px solid #cbd5e1;background:#fff;color:var(--ink);text-align:left}
@@ -87,6 +88,21 @@ input[type=checkbox]{width:auto}
 
 /** Clicking an offered option writes it into that question's answer box; "Other" clears the box for a written answer. */
 const js = `
+function sortTable(th) {
+  var row = th.parentNode, table = th.closest('table'), tbody = table.tBodies[0];
+  var idx = Array.prototype.indexOf.call(row.children, th);
+  var dir = th.getAttribute('data-dir') === 'asc' ? 'desc' : 'asc';
+  Array.prototype.forEach.call(row.children, function (h) { h.removeAttribute('data-dir'); });
+  th.setAttribute('data-dir', dir);
+  var key = function (r) { var c = r.cells[idx]; return c ? (c.getAttribute('data-sort') || c.textContent.trim().toLowerCase()) : ''; };
+  var rows = Array.prototype.slice.call(tbody.rows);
+  rows.sort(function (a, b) { var n = key(a).localeCompare(key(b), undefined, { numeric: true }); return dir === 'asc' ? n : -n; });
+  rows.forEach(function (r) { tbody.appendChild(r); });
+}
+document.addEventListener('click', function (e) {
+  var th = e.target.closest('th[data-sortable]');
+  if (th) sortTable(th);
+});
 document.addEventListener('click', function (e) {
   var b = e.target.closest('[data-fill],[data-other]');
   if (!b) return;

@@ -25,7 +25,7 @@ Base URL: `https://sccf-engine.doctorfarrukhhabib.workers.dev/analyst`. In the S
 
 ## Start of every run: the Scholar's answers
 
-Before any new work, `GET /answers`. For each answer, do what it says: usually submit a fresh draft for that token that follows the answer, with `supersedes` = its `latestRulingId`, or log a `Note` event if nothing needs to change. For the check the answer decides, cite the answer itself as the source: `sourceUrl: "scholar-answer:<question id>"`. Then `POST /questions/:id/applied`. The Scholar's answer is final for that token; never argue it back. An answer to "Reopened by the Scholar" always needs a fresh full draft of that token that follows his note, even if the ruling is unchanged. (If you forget `supersedes`, the engine links the draft to the token's open draft itself.)
+Before any new work, `GET /answers`. For each answer, do what it says: usually submit a fresh draft for that token that follows the answer, with `supersedes` = its `latestRulingId`, or log a `Note` event if nothing needs to change. For the check the answer decides, cite the answer itself as the source: `sourceUrl: "scholar-answer:<question id>"`. Then `POST /questions/:id/applied`. The Scholar's answer is final for that token; never argue it back. An answer to "Reopened by the Scholar" or "Returned by the Scholar" always needs a fresh full draft of that token that follows his note, even if the ruling is unchanged. (If you forget `supersedes`, the engine links the draft to the token's open draft itself.)
 
 ## Asking the Scholar
 
@@ -54,11 +54,11 @@ Re-reviews in `reReviews` come after the batch, up to 15 per run. The wave is fr
 
 ## One review
 
-1. **Identity.** Confirm the token: name, ticker, an official or recognised source, and its chains and contract addresses from the official docs or a block explorer. Submit them as `networks: [{network, address}]` (e.g. `{"network": "Ethereum", "address": "0x…"}`); clients use them to find the token. A native coin with no contract gives its chain with address `native`.
+1. **Identity.** Confirm the token: name, ticker, an official or recognised source, and its chains and contract addresses from the official docs or a block explorer. Submit them as a list, even with one chain: `"networks": [{"network": "Ethereum", "address": "0x…"}, {"network": "Solana", "address": "…"}]`; clients use them to find the token. A native coin with no contract gives its chain with address `native`.
 2. **Class.** Pick the catalog section for what the token gives its holder (FIAT, CRYPTO, GOLD, NATIVE, WRAP, LST, EXCH, RWA, LAUNCH, DM, UTIL, GAME, FAN, SOCIAL, NFT, DEBT, INS, INDEX, MEME, STOCK). Wrapped or bridged copies start at ZERO-2 and are ruled through WRAP.
 3. **Answer every check** from `GET /catalog?section=ZERO,<KEY>`: ZERO-1 to ZERO-4 first, then the class section in its order. Put the ZERO answers in the same `answers` object; the engine refuses a draft without them, and ZERO alone can decide the outcome (Doubtful D1, Haram R7) or send it to WRAP. Answer with `yes`, `no` or `not_found`. Never guess: a fact you could not find is `not_found`. Fraud checks (OUT, FIAT-4) count only proven findings by regulators or courts.
 4. **Evidence.** Give `{evidence, sourceUrl, accessedAt}` for every answer you researched. The engine refuses a draft that breaks the research standard below.
-5. **Rewards.** If the token has reward programmes, answer the REWARD (stablecoins) or AIR (airdrops) table in `rewards`.
+5. **Rewards.** If the token has reward programmes, answer the REWARD (stablecoins) or AIR (airdrops) table in `rewards`. `rewards` is always a list, even with one table: `"rewards": [{"section": "REWARD", "answers": {"REWARD-1": "no", "REWARD-2": "yes"}}]`. Leave it out when there are none. Every `yes` in it needs its own entry in `evidence`, like any other answer.
 6. **Codes.** Where a check's outcome is "coded by that business" (NATIVE-1, LST-4, EXCH-1, INDEX-2/3/4, AIR), give the code in `codes`; otherwise the engine sends it to the Scholar without one.
 7. **Public fields** (the summary every client shows; the Scholar approves it with the ruling). `what` (completes "What it is: …"), `why` (why this ruling, one or two sentences), `how` (how a user may or may not use it) are required; `know` (things to know) is optional. Plain words; no codes, rule numbers, exact figures, names, tool names, charity or version numbers. The engine refuses a draft that breaks these rules.
 8. **Submit** `POST /drafts` with `{assetId, section, answers, evidence, rewards, codes, confidence, publicFields, networks, cardUrl, supersedes}` (`supersedes` = the earlier ruling id for a re-review).
@@ -110,6 +110,7 @@ Carried over from the old worker playbook at the 24 November 2026 switch-over. T
 - Say "AI", never tool or product names. Say "a Shariah Scholar", never his name.
 - Never mention earlier versions, old reports, old criteria, Gemini or v1/v2. The methodology is "SCCF".
 - Never mention giving to charity.
+- Describe the token, never the review process: no "waits on a Shariah Scholar's review", "until the review is complete" or "pending". Users read this text after the Scholar approves it. For a D1 (not enough information), say what could not be confirmed and that it is best avoided until it is known, e.g. "The share of its income from leveraged trading could not be confirmed, so it is best avoided until that is known." The engine refuses review-process wording.
 
 ## Writing rules
 

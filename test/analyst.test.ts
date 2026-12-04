@@ -157,6 +157,14 @@ describe("analyst door", () => {
     expect((await post("/analyst/questions", { ...goodQuestion, options: ["Only one"] })).status).toBe(422);
   });
 
+  it("refuses public text that talks about the review process instead of the token", async () => {
+    for (const why of ["The facts are unclear, so the ruling waits on a Shariah Scholar's review.", "Avoid it until the review is complete."]) {
+      const res = await post("/analyst/drafts", { ...usdcDraft, publicFields: { ...usdcDraft.publicFields, why } });
+      expect(res.status).toBe(422);
+      expect(((await res.json()) as any).error).toMatch(/review process/);
+    }
+  });
+
   it("refuses networks or rewards sent as something other than a list, with a clear message", async () => {
     const net = await rawPost("/analyst/drafts", { ...sourced(usdcDraft), networks: { network: "Ethereum", address: "0xabc" } });
     expect(net.status).toBe(422);

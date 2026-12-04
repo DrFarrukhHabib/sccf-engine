@@ -6,6 +6,7 @@ const FORBIDDEN: [RegExp, string][] = [
   [/\b(Claude|Gemini|ChatGPT|Anthropic)\b/i, "a tool name"],
   [/\bcharit(y|ies|able)\b/i, "a charity mention"],
   [/\bv\d+(\.\d+)*\b/i, "a version number"],
+  [/\b(waits?|waiting|pending|awaiting)\b[^.]*\breview\b|\buntil the review\b|\breview is (complete|finished|done)\b/i, "a mention of the review process (describe the token, not the review)"],
 ];
 
 export function assertPublicSafe(text: string): void {
