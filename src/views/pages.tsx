@@ -1,6 +1,8 @@
 import type { PublicCard } from "../public/build";
 import type { Change } from "../review/compare";
 import type { WaveProgress } from "../waves";
+import type { Catalog } from "../catalog/load";
+import { CODE_BY_ID, CODES, outcomeStatus, SECTIONS, STANDING } from "../rulebook";
 import { Layout, Section, Status } from "./layout";
 
 type Row = Record<string, any>;
@@ -140,8 +142,10 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible, pro
   drafts: Row[]; returned: Row[]; questions: Row[]; approved: number; eligible: number;
   progress?: WaveProgress | null; fastLane?: number; asked?: Row[];
 }) => {
-  const changed = drafts.filter((r) => r.old_status !== r.status);
-  const same = drafts.filter((r) => r.old_status === r.status);
+  const waiting = drafts.filter((r) => r.pending_at);
+  const ready = drafts.filter((r) => !r.pending_at);
+  const changed = ready.filter((r) => r.old_status !== r.status);
+  const same = ready.filter((r) => r.old_status === r.status);
   return (
     <Layout title="To do" active="/desk/queue">
       <div class="tiles">
@@ -175,6 +179,23 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible, pro
         )}
       </Section>
 
+      {waiting.length > 0 && (
+        <Section id="waiting" cls="s-wait" title="Waiting for the AI Analyst" count={waiting.length}
+          hint="You answered a question on these tokens after their drafts were written. The AI Analyst redrafts them on its next run; the new drafts come back above. No action needed.">
+          <table>
+            <thead><tr><th>Token</th><th>Current draft</th><th>Your answer</th><th>Answered</th></tr></thead>
+            <tbody>{waiting.map((r) => (
+              <tr>
+                <td class="token"><a href={`/desk/rulings/${r.id}`}>{r.name} ({r.ticker})</a></td>
+                <td><Status status={r.status} code={r.code} /></td>
+                <td>{r.pending_answer}</td>
+                <td>{String(r.pending_at).slice(0, 10)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </Section>
+      )}
+
       <Section cls="s-ret" title="Returned, waiting for a new draft" count={returned.length}>
         {returned.length === 0 ? <p class="empty">Nothing here.</p> : (
           <table>
@@ -187,21 +208,13 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible, pro
   );
 };
 
-/** Plain names of the result codes, as in the approved Decision Tables. */
-const CODE_NAMES: Record<string, string> = {
-  H1: "compliant", H2: "compliant with conditions", D1: "not enough Shariah information yet", D2: "unresolved Shariah concern",
-  D3: "discouraged: branding, perception or speculative use", D4: "leans towards a haram business, below the limit",
-  D5: "proven fraud, manipulation or deception", R1: "interest (riba)", R2: "derivatives and leverage",
-  R3: "gambling, loot boxes, prediction and decision markets", R4: "prohibited business, content or hype-token sales",
-  R5: "too much haram income reaches the token", R7: "not an asset (not m\u0101l)", S1: "check the company",
-};
 const CONFIDENCE_WHY: Record<string, string> = {
   High: "every deciding fact comes from a primary source it read",
   Medium: "at least one deciding fact rests on a secondary source",
   Low: "a deciding fact could not be found, or the sources disagree",
 };
 const resultPhrase = (status?: string | null, code?: string | null) =>
-  status ? `${status}${code ? ` (${code}${CODE_NAMES[code] ? `: ${CODE_NAMES[code]}` : ""})` : ""}` : "no status";
+  status ? `${status}${code ? ` (${code}${CODE_BY_ID[code] ? `: ${CODE_BY_ID[code].name.toLowerCase()}` : ""})` : ""}` : "no status";
 
 /** One plain paragraph saying how the result was reached, built from the draft's own data. */
 const InShort = ({ r, checks, decidingText }: { r: Row; checks: Row[]; decidingText: string | null }) => {
@@ -291,7 +304,13 @@ export const RulingPage = ({ r, checks, changes, previous, isOpen, questions, de
       </Section>
     )}
 
-    {isOpen && (
+    {isOpen && r.pending_at && (
+      <div class="banner"><span>
+        <b>Waiting for the AI Analyst.</b> You answered a question on this token on {String(r.pending_at).slice(0, 10)}, after this draft was written: "{r.pending_answer}". The AI Analyst will redraft it on its next run, following your answer. No action needed now; you decide on the new draft.
+      </span></div>
+    )}
+
+    {isOpen && !r.pending_at && (
       <Section cls="s-ok" title="Your decision">
         <div class="actions">
           <form class="inline" method="post" action={`/desk/rulings/${r.id}/approve`}><button class="approve">✓ Approve</button></form>
@@ -375,23 +394,112 @@ export const CardPage = ({ r, card }: { r: Row; card: PublicCard }) => (
   </Layout>
 );
 
+/** A donut of the approved results with a clickable legend that filters the list (counts and shares beside it). */
+const StatusDonut = ({ total, parts }: { total: number; parts: { label: string; n: number; color: string }[] }) => {
+  const R = 70, C = 2 * Math.PI * R;
+  let offset = 0;
+  const pct = (n: number) => (total ? Math.round((n / total) * 100) : 0);
+  return (
+    <div class="chart">
+      <svg class="donut" viewBox="0 0 180 180" role="img" aria-label={`${total} approved tokens by result`}>
+        <circle cx="90" cy="90" r={R} fill="none" stroke="var(--line)" stroke-width="22" />
+        {total > 0 && parts.filter((p) => p.n > 0).map((p) => {
+          const len = (p.n / total) * C;
+          const el = <circle cx="90" cy="90" r={R} fill="none" stroke={p.color} stroke-width="22" stroke-dasharray={`${len} ${C - len}`}
+            stroke-dashoffset={String(-offset)} transform="rotate(-90 90 90)"><title>{`${p.label}: ${p.n} (${pct(p.n)}%)`}</title></circle>;
+          offset += len;
+          return el;
+        })}
+        <text x="90" y="88" text-anchor="middle" font-size="30" font-weight="700">{total}</text>
+        <text x="90" y="110" text-anchor="middle" font-size="12" fill="var(--muted)">approved</text>
+      </svg>
+      <div class="legend-f">
+        {parts.map((p) => (
+          <button type="button" data-filter={p.label}>
+            <span class="sw" style={`background:${p.color}`}></span>{p.label}<span class="n">{p.n}</span><span class="p">{pct(p.n)}%</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+/** Plain-language reference: steps, codes, each table's questions (from the live catalog), standing decisions. */
+export const RulebookPage = ({ catalog }: { catalog: Catalog }) => {
+  const order = Object.keys(SECTIONS).filter((k) => (catalog.sections[k] ?? []).length > 0);
+  const codeText = (text: string | null | undefined) => {
+    const parts = String(text ?? "").split(/\b([HDRS][1-7])\b/);
+    return parts.map((p, i) => (i % 2 === 1 && CODE_BY_ID[p]
+      ? <a class="code" style="margin-left:0" href={`#code-${p}`} data-tip={`${p}: ${CODE_BY_ID[p].name}`}>{p}</a> : p));
+  };
+  return (
+    <Layout title="Rulebook" active="/desk/rulebook">
+      <p class="muted" style="margin-top:-6px">The SCCF criteria as the engine applies them today (Check Catalog v{catalog.version}). Each table's questions are asked in order; the first "yes" decides.</p>
+
+      <Section cls="s-main" title="The four steps">
+        <div class="steps">
+          <div class="step"><b>Is it an asset?</b><span>The property (māl) test. No right or use: Haram, R7.</span></div>
+          <div class="step"><b>What type is it?</b><span>By what it gives its holder: one of the tables below.</span></div>
+          <div class="step"><b>Core Shariah test</b><span>The type's questions, in order. The first yes decides.</span></div>
+          <div class="step"><b>Rewards and use</b><span>Rewards and airdrops are judged apart from the token.</span></div>
+        </div>
+      </Section>
+
+      <Section cls="s-lib" title="Results and their codes" hint="Every ruling carries one code. Users never see codes; they see the result and a plain explanation.">
+        <div class="codes">
+          {CODES.map((c) => (
+            <div class={`codecard cc-${c.status.split(" ")[0]}`} id={`code-${c.code}`}>
+              <span class="cc">{c.code}</span><span class="nm">{c.name}</span>
+              <p><span class={`badge ${c.status.split(" ")[0]}`}>{c.status}</span></p>
+              <p>{c.when}</p>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section cls="s-chg" title="The tables" hint="Open a table to see its questions in order, with what a yes leads to and what happens when a fact cannot be found.">
+        {order.map((k) => (
+          <details class="type" id={`table-${k}`} open={k === "ZERO"}>
+            <summary>{SECTIONS[k].name} <small>{k} · {SECTIONS[k].what}</small></summary>
+            <ol>
+              {catalog.sections[k].map((ch) => (
+                <li>
+                  <b>{ch.id}</b> {ch.question}{ch.judgment && <span class="judge">Scholar decides</span>}<br />
+                  {ch.ifYes && <span class={`outcome ${(outcomeStatus(ch.ifYes) ?? "").split(" ")[0]}`}>{ch.question.startsWith("Otherwise") ? "" : "If yes: "}{codeText(ch.ifYes)}</span>}
+                  {ch.ifNotFound && <span class="nf">If not found: {codeText(ch.ifNotFound)}</span>}
+                </li>
+              ))}
+            </ol>
+          </details>
+        ))}
+      </Section>
+
+      <Section cls="s-q" title="Standing decisions of the Shariah Scholar" hint="Rulings already made on recurring questions. The AI Analyst applies them without asking again.">
+        <table class="kv"><tbody>{STANDING.map((s) => <tr><td>{s.topic}</td><td>{codeText(s.decision)}</td></tr>)}</tbody></table>
+      </Section>
+    </Layout>
+  );
+};
+
 export const LibraryPage = ({ rows }: { rows: Row[] }) => {
   const count = (s: string) => rows.filter((r) => r.status === s).length;
   return (
     <Layout title="Approved tokens" active="/desk/library">
-      <div class="tiles">
-        <div class="tile" style="--c:var(--lib)"><b>{rows.length}</b><span>Approved in total</span></div>
-        <div class="tile" style="--c:var(--halal)"><b>{count("Halal")}</b><span>Halal</span></div>
-        <div class="tile" style="--c:var(--doubt)"><b>{count("Doubtful")}</b><span>Doubtful</span></div>
-        <div class="tile" style="--c:var(--haram)"><b>{count("Haram")}</b><span>Haram</span></div>
-      </div>
+      <Section cls="s-lib" title="Results at a glance" hint="Click a result to show only those tokens in the list below; click it again to show all.">
+        <StatusDonut total={rows.length} parts={[
+          { label: "Halal", n: count("Halal"), color: "var(--halal)" },
+          { label: "Doubtful", n: count("Doubtful"), color: "var(--doubt)" },
+          { label: "Haram", n: count("Haram"), color: "var(--haram)" },
+          { label: "Check the company", n: count("Check the company"), color: "var(--check)" },
+        ]} />
+      </Section>
       <Section cls="s-lib" title="All approved tokens" count={rows.length}>
         {rows.length === 0 ? <p class="empty">Nothing here.</p> : (
           <table class="sortable">
             <thead><tr><th data-sortable>Token</th><th data-sortable>Class</th><th data-sortable>Result</th><th data-sortable>Approved</th></tr></thead>
             <tbody>
               {rows.map((r) => (
-                <tr>
+                <tr data-status={r.status}>
                   <td class="token" data-sort={String(r.name ?? "").toLowerCase()}><a href={`/desk/rulings/${r.ruling_id}`}>{r.name} ({r.ticker})</a><br /><span class="muted">{r.id}</span></td>
                   <td>{r.class}</td>
                   <td data-sort={resultKey(r.status, r.code)}><Status status={r.status} code={r.code} /></td>

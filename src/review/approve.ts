@@ -35,6 +35,12 @@ async function sign(db: D1Database, r: RulingRow, role: "approved" | "standing",
 async function assertOpen(db: D1Database, r: RulingRow) {
   if (await hasSignature(db, r.id)) throw new Refused(`Ruling ${r.id} is already approved`);
   if (await wasReturned(db, r.id)) throw new Refused(`Ruling ${r.id} was returned; a new draft must replace it`);
+  const pending = await db.prepare(
+    `SELECT 1 FROM questions WHERE answer IS NOT NULL AND applied = 0
+       AND (ruling_id = ? OR (ruling_id IS NULL AND asset_id = ?)) AND answered_at > ? LIMIT 1`,
+  ).bind(r.id, r.asset_id, r.created_at).first();
+  if (pending)
+    throw new Refused("You answered a question on this token after this draft was written. The AI Analyst will redraft it on its next run; decide on the new draft.");
 }
 
 /** The Scholar approves a draft. Writes a signature and an event; the ruling row is never edited. */

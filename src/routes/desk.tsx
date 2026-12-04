@@ -7,7 +7,8 @@ import { compare } from "../review/compare";
 import type { Bindings } from "../index";
 import { fastLane, freezeWave, waveProgress } from "../waves";
 import { weeklyReport } from "../report";
-import { CardPage, KeysPage, LibraryPage, QuestionsPage, QueuePage, RulesPage, RulingPage } from "../views/pages";
+import { CardPage, KeysPage, LibraryPage, QuestionsPage, QueuePage, RulebookPage, RulesPage, RulingPage } from "../views/pages";
+import { loadCatalog } from "../catalog/load";
 
 export interface DeskOptions {
   config?: (env: Bindings) => AccessConfig;
@@ -22,8 +23,14 @@ const OPEN = `NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = r.id AN
   AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')
   AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = r.id)`;
 const UNANSWERED = `(SELECT COUNT(*) FROM questions q WHERE q.answer IS NULL AND (q.asset_id = r.asset_id OR q.ruling_id = r.id))`;
-/** Drafts the Scholar may approve in one click: same status as the old system, High confidence, no open question. */
-const MATCHING = `${OPEN} AND r.confidence = 'High' AND a.old_status = r.status AND ${UNANSWERED} = 0`;
+/** The newest answer the AI Analyst has not acted on yet, given after this draft was written (the draft is then out of date). */
+const PENDING_WHERE = `q.answer IS NOT NULL AND q.applied = 0
+  AND (q.ruling_id = r.id OR (q.ruling_id IS NULL AND q.asset_id = r.asset_id)) AND q.answered_at > r.created_at`;
+const PENDING_COLS = `(SELECT q.answered_at FROM questions q WHERE ${PENDING_WHERE} ORDER BY q.answered_at DESC LIMIT 1) AS pending_at,
+  (SELECT q.answer FROM questions q WHERE ${PENDING_WHERE} ORDER BY q.answered_at DESC LIMIT 1) AS pending_answer`;
+/** Drafts the Scholar may approve in one click: same status as the old system, High confidence, no open question, no answer waiting. */
+const MATCHING = `${OPEN} AND r.confidence = 'High' AND a.old_status = r.status AND ${UNANSWERED} = 0
+  AND NOT EXISTS (SELECT 1 FROM questions q WHERE ${PENDING_WHERE})`;
 const OPEN_QUESTIONS = `SELECT q.id, q.asset_id, a.name AS asset_name, q.question, q.context, q.options_json AS options
   FROM questions q LEFT JOIN assets a ON a.id = q.asset_id WHERE q.answer IS NULL`;
 
@@ -44,7 +51,7 @@ export function createDesk(opts: DeskOptions = {}) {
   desk.get("/queue", async (c) => {
     const db = c.env.DB;
     const drafts = await db.prepare(
-      `SELECT r.*, a.name, a.ticker, a.old_status, a.old_code, ${UNANSWERED} AS open_questions
+      `SELECT r.*, a.name, a.ticker, a.old_status, a.old_code, ${UNANSWERED} AS open_questions, ${PENDING_COLS}
        FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${OPEN} ORDER BY r.send_to_scholar DESC, r.created_at`,
     ).all<Record<string, any>>();
     const returned = await db.prepare(
@@ -73,7 +80,8 @@ export function createDesk(opts: DeskOptions = {}) {
   });
 
   const load = async (db: D1Database, id: string) =>
-    db.prepare("SELECT r.*, a.name, a.ticker, a.old_status, a.old_code, a.earlier_status FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE r.id = ?").bind(id).first<Record<string, any>>();
+    db.prepare(`SELECT r.*, a.name, a.ticker, a.old_status, a.old_code, a.earlier_status, ${PENDING_COLS}
+      FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE r.id = ?`).bind(id).first<Record<string, any>>();
   const checksOf = async (db: D1Database, id: string) =>
     (await db.prepare(
       `SELECT rc.*, cc.question FROM ruling_checks rc
@@ -189,6 +197,12 @@ export function createDesk(opts: DeskOptions = {}) {
          COALESCE((SELECT u.requests FROM api_usage u WHERE u.client_id = c.id AND u.day = date('now')), 0) AS requests_today
        FROM api_clients c ORDER BY c.created_at`,
     ).all()).results;
+
+  desk.get("/rulebook", async (c) => {
+    let catalog;
+    try { catalog = await loadCatalog(c.env.DB); } catch { catalog = { version: "1.0", sections: {} }; }
+    return c.html(<RulebookPage catalog={catalog} />);
+  });
 
   desk.get("/report", async (c) => c.json(await weeklyReport(c.env.DB, c.req.query("days"))));
 
