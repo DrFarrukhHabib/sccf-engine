@@ -1,5 +1,6 @@
 import type { Child } from "hono/jsx";
 import { NAJM_STAR } from "./brand";
+import { CODE_BY_ID } from "../rulebook";
 
 const css = `
 :root{
@@ -84,7 +85,41 @@ tr:last-child td{border-bottom:0}tbody tr:hover td{background:var(--card-2)}
 .badge.big{font-size:13pt;padding:6px 18px}
 .Halal{color:var(--halal);background:var(--halal-bg);border-color:var(--halal-line)}.Doubtful{color:var(--doubt);background:var(--doubt-bg);border-color:var(--doubt-line)}
 .Haram{color:var(--haram);background:var(--haram-bg);border-color:var(--haram-line)}.Check{color:var(--check);background:var(--check-bg)}
-.code{color:var(--muted);font-size:10.5pt;margin-left:6px;font-weight:600}
+.code{color:var(--muted);font-size:10.5pt;margin-left:6px;font-weight:600;text-decoration:none;position:relative}
+a.code{border-bottom:1px dotted var(--line-2)}a.code:hover{color:var(--ink)}
+a.code[data-tip]:hover::after{content:attr(data-tip);position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);white-space:nowrap;background:var(--ink);color:var(--bg);font-weight:600;font-size:10pt;padding:6px 10px;border-radius:8px;z-index:20;box-shadow:var(--shadow)}
+.banner{display:flex;gap:12px;align-items:flex-start;padding:14px 18px;border-radius:14px;margin:0 0 18px;background:var(--chg-bg);border:1px solid var(--chg);color:var(--ink)}
+.banner b{color:var(--chg)}
+.s-wait{--sc:var(--chg);--sbg:var(--chg-bg)}
+.chart{display:flex;gap:28px;align-items:center;flex-wrap:wrap}
+.donut{width:180px;height:180px;flex:none}
+.donut text{fill:var(--ink);font-family:inherit}
+.legend-f{display:grid;gap:8px;flex:1;min-width:240px}
+.legend-f button{display:flex;align-items:center;gap:10px;justify-content:flex-start;background:var(--card-2);color:var(--ink);border:1px solid var(--line);font-weight:500;padding:10px 14px}
+.legend-f button.on{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand)}
+.legend-f .sw{width:14px;height:14px;border-radius:4px;flex:none}
+.legend-f .n{margin-left:auto;font-weight:700}.legend-f .p{color:var(--muted);width:52px;text-align:right}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;counter-reset:step}
+.step{position:relative;background:var(--card-2);border:1px solid var(--line);border-radius:14px;padding:16px 18px 16px 58px}
+.step::before{counter-increment:step;content:counter(step);position:absolute;left:16px;top:16px;width:30px;height:30px;border-radius:50%;background:var(--grad);color:#fff;display:grid;place-items:center;font-weight:700}
+.step b{display:block;margin-bottom:2px}.step span{color:var(--soft);font-size:11pt}
+.codes{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.codecard{border-radius:14px;padding:14px 16px;border:1px solid var(--line);background:var(--card-2);border-top:4px solid var(--cc)}
+.codecard:target{box-shadow:0 0 0 2px var(--cc)}
+.codecard .cc{font-size:18pt;font-weight:700;color:var(--cc);margin-right:8px}.codecard .nm{font-weight:600}
+.codecard p{margin:6px 0 0;color:var(--soft);font-size:11pt}
+.cc-Halal{--cc:var(--halal)}.cc-Doubtful{--cc:var(--doubt)}.cc-Haram{--cc:var(--haram)}.cc-Check{--cc:var(--check)}
+details.type{border:1px solid var(--line);border-radius:14px;background:var(--card-2);margin:10px 0;overflow:hidden}
+details.type summary{cursor:pointer;padding:14px 18px;font-weight:600;list-style:none;display:flex;gap:12px;align-items:baseline}
+details.type summary::-webkit-details-marker{display:none}
+details.type summary::before{content:"\\25B8";color:var(--brand-ink)}details.type[open] summary::before{content:"\\25BE"}
+details.type summary small{color:var(--muted);font-weight:400}
+details.type ol{margin:0;padding:4px 18px 16px 42px}
+details.type li{padding:8px 0;border-bottom:1px solid var(--line)}details.type li:last-child{border-bottom:0}
+.outcome{display:inline-block;margin-top:4px;font-size:10.5pt;font-weight:600;padding:2px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line-2);color:var(--soft)}
+.outcome.Halal{color:var(--halal);background:var(--halal-bg);border-color:var(--halal-line)}.outcome.Doubtful{color:var(--doubt);background:var(--doubt-bg);border-color:var(--doubt-line)}.outcome.Haram{color:var(--haram);background:var(--haram-bg);border-color:var(--haram-line)}.outcome.Check{color:var(--check);background:var(--check-bg)}
+.judge{display:inline-block;margin-left:8px;font-size:9.5pt;font-weight:700;color:var(--q);border:1px solid var(--q);border-radius:999px;padding:0 8px}
+.nf{color:var(--muted);font-size:10pt;margin-left:6px}
 .same{color:var(--ok);font-weight:700}.changed{color:var(--haram);font-weight:700}.muted{color:var(--muted)}
 .flag{display:inline-block;margin-top:4px;color:var(--q);background:var(--q-bg);border-radius:999px;padding:1px 10px;font-size:10pt;font-weight:700}
 .token a{font-weight:600;text-decoration:none;color:var(--ink)}.token a:hover{color:var(--brand-ink)}.token .muted{font-size:10pt}
@@ -129,6 +164,16 @@ function sortTable(th) {
   rows.forEach(function (r) { tbody.appendChild(r); });
 }
 document.addEventListener('click', function (e) {
+  var f = e.target.closest('[data-filter]');
+  if (!f) return;
+  var want = f.getAttribute('data-filter'), on = f.classList.contains('on');
+  document.querySelectorAll('[data-filter]').forEach(function (b) { b.classList.remove('on'); });
+  if (!on && want !== 'all') f.classList.add('on');
+  document.querySelectorAll('tr[data-status]').forEach(function (tr) {
+    tr.style.display = (on || want === 'all' || tr.getAttribute('data-status') === want) ? '' : 'none';
+  });
+});
+document.addEventListener('click', function (e) {
   if (!e.target.closest('#theme-toggle')) return;
   var root = document.documentElement, next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
   if (next === 'dark') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', 'light');
@@ -155,6 +200,7 @@ const MENU: [string, string][] = [
   ["/desk/questions", "Questions"],
   ["/desk/library", "Approved"],
   ["/desk/rules", "Rule changes"],
+  ["/desk/rulebook", "Rulebook"],
   ["/desk/keys", "API keys"],
 ];
 
@@ -199,7 +245,9 @@ export const Status = ({ status, code, big }: { status: string | null; code?: st
   status ? (
     <span>
       <span class={`badge ${status.split(" ")[0]}${big ? " big" : ""}`}>{status}</span>
-      {code && <span class="code">{code}</span>}
+      {code && (CODE_BY_ID[code]
+        ? <a class="code" href={`/desk/rulebook#code-${code}`} data-tip={`${code}: ${CODE_BY_ID[code].name}`}>{code}</a>
+        : <span class="code">{code}</span>)}
     </span>
   ) : <span class="muted">—</span>;
 

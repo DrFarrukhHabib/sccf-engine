@@ -4,6 +4,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createDesk } from "../src/routes/desk";
 import { approve, isPublic } from "../src/review/approve";
 import { hashKey } from "../src/auth/keys";
+import catalogFixture from "./fixtures/catalog-v1.json";
+import { importCatalog } from "../src/catalog/load";
 
 const db = env.DB;
 const ORIGIN = "https://engine.example";
@@ -470,5 +472,72 @@ describe("the token page reads like a report", () => {
     expect(html).toContain('class="logo"');
     expect(html).toContain("data:image/png;base64,");
     expect(html).toContain('id="theme-toggle"');
+  });
+});
+
+describe("drafts waiting for the AI Analyst to apply an answer", () => {
+  const setup = async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class, old_status, old_code) VALUES ('SCCF-0980', 'Cronos', 'CRO', 'NATIVE', 'Halal', 'H2')").run();
+    await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, class, confidence, review_type, deciding_check, created_at)
+      VALUES ('W-1', 'SCCF-0980', '1.0', 'Haram', 'R2', 'NATIVE', 'High', 'Re-review', 'NATIVE-1', '2026-12-01T10:00:00Z')`).run();
+    await db.prepare(`INSERT INTO questions (id, asset_id, question, answer, answered_at, applied)
+      VALUES ('Q-W1', 'SCCF-0980', 'Is the chain built for derivatives?', 'No: it is a general chain; answer NATIVE-1 no.', '2026-12-02T09:00:00Z', 0)`).run();
+  };
+
+  it("the To do page lists them under 'Waiting for the AI Analyst', not among the drafts to review, with no Approve button", async () => {
+    await setup();
+    const html = await (await desk("/desk/queue")).text();
+    const waiting = html.slice(html.indexOf("Waiting for the AI Analyst"));
+    expect(html).toContain("Waiting for the AI Analyst");
+    expect(waiting).toContain("Cronos (CRO)");
+    expect(waiting).toContain("No: it is a general chain; answer NATIVE-1 no.");
+    const toReview = html.slice(html.indexOf("Drafts that changed, or are new"), html.indexOf("Waiting for the AI Analyst"));
+    expect(toReview).not.toContain("Cronos (CRO)");
+    expect(html).not.toContain('action="/desk/rulings/W-1/approve"');
+  });
+
+  it("the token page shows a banner and no decision buttons; the engine refuses approving or returning it", async () => {
+    const html = await (await desk("/desk/rulings/W-1")).text();
+    expect(html).toContain("The AI Analyst will redraft it on its next run");
+    expect(html).not.toContain('action="/desk/rulings/W-1/approve"');
+    expect((await desk("/desk/rulings/W-1/approve", form({}))).status).toBe(422);
+    expect((await desk("/desk/rulings/W-1/return", form({ note: "x" }))).status).toBe(422);
+  });
+
+  it("once the AI Analyst submits a newer draft, that draft is back in the normal list", async () => {
+    await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, class, confidence, review_type, deciding_check, created_at, supersedes)
+      VALUES ('W-2', 'SCCF-0980', '1.0', 'Halal', 'H1', 'NATIVE', 'High', 'Re-review', 'NATIVE-5', '2026-12-03T10:00:00Z', 'W-1')`).run();
+    const html = await (await desk("/desk/queue")).text();
+    expect(html).toContain('href="/desk/rulings/W-2"');
+    expect(html.indexOf('href="/desk/rulings/W-2"')).toBeLessThan(html.indexOf("Waiting for the AI Analyst") === -1 ? Infinity : html.indexOf("Waiting for the AI Analyst"));
+  });
+});
+
+describe("the Rulebook and code tooltips", () => {
+  beforeAll(async () => { await importCatalog(db, catalogFixture as any); });
+
+  it("the Rulebook tab shows every code with its plain name, every type's questions from the live catalog, and the standing decisions", async () => {
+    const html = await (await desk("/desk/rulebook")).text();
+    expect(html).toContain('href="/desk/rulebook"');
+    for (const code of ["H1", "H2", "D1", "D5", "R1", "R7", "S1"]) expect(html).toContain(`id="code-${code}"`);
+    expect(html).toContain("Gambling, loot boxes, prediction and decision markets");
+    expect(html).toContain("Currency-backed stablecoins");
+    expect(html).toContain("Does the token itself pay or accrue interest?");
+    expect(html).toContain("Scholar decides");
+    expect(html).toContain("Fraud checks");
+    expect(html).not.toContain("SHARE-1");
+  });
+
+  it("every code badge explains itself on hover and links to its card in the Rulebook", async () => {
+    const html = await (await desk("/desk/library")).text();
+    expect(html).toMatch(/<a class="code" href="\/desk\/rulebook#code-H[12]" data-tip="H[12]: Compliant/);
+  });
+
+  it("the Approved page has a chart of Halal, Doubtful, Haram and Check the company with counts and filters", async () => {
+    const html = await (await desk("/desk/library")).text();
+    expect(html).toContain('class="donut"');
+    expect(html).toMatch(/data-filter="Halal"/);
+    expect(html).toMatch(/data-filter="Doubtful"/);
+    expect(html).toMatch(/<tr data-status="(Halal|Doubtful|Haram)"/);
   });
 });
