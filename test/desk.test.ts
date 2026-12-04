@@ -435,3 +435,40 @@ describe("sorting the desk tables", () => {
     expect(html).toMatch(/data-sort="\d-[HDRS]\d"/);
   });
 });
+
+describe("the token page reads like a report", () => {
+  it("shows the AI Analyst's briefing in full sentences and an 'In short' sentence explaining the result", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class, old_status, old_code) VALUES ('SCCF-0970', 'Brief Coin', 'BRF', 'FIAT', 'Halal', 'H2')").run();
+    const briefing = JSON.stringify({
+      project: "Brief Coin is a dollar stablecoin issued by a company in the British Virgin Islands.",
+      token: "Each coin is meant to be worth one dollar and is backed by the issuer's reserves.",
+      findings: ["A US regulator found in 2021 that the issuer made misleading statements about its reserves.", "The matter was settled the same year."],
+      uncertain: ["Whether any new finding has been made since."],
+      reasoning: "The fraud check counts a regulator's finding, so the table gives Doubtful for proven fraud.",
+    });
+    await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, class, confidence, review_type, deciding_check, created_at, briefing)
+      VALUES ('BR-9', 'SCCF-0970', '1.0', 'Doubtful', 'D5', 'FIAT', 'Medium', 'Re-review', 'FIAT-4', '2026-12-04', ?)`).bind(briefing).run();
+    const html = await (await desk("/desk/rulings/BR-9")).text();
+    expect(html).toContain("In short");
+    expect(html).toMatch(/Doubtful \(D5: proven fraud, manipulation or deception\)/);
+    expect(html).toContain("because the AI Analyst answered");
+    expect(html).toContain("AI Analyst&#39;s briefing");
+    expect(html).toContain("About the project");
+    expect(html).toContain("<li>The matter was settled the same year.</li>");
+    expect(html).toContain("What remains uncertain");
+    expect(html).toContain("Why this result");
+  });
+
+  it("an older draft without a briefing says so", async () => {
+    await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, class, confidence, review_type, deciding_check, created_at)
+      VALUES ('BR-10', 'SCCF-0970', '1.0', 'Halal', 'H2', 'FIAT', 'High', 'Re-review', 'FIAT-6', '2026-12-04')`).run();
+    expect(await (await desk("/desk/rulings/BR-10")).text()).toContain("written before briefings were required");
+  });
+
+  it("the desk carries the Najm look: the star logo and a light/dark switch", async () => {
+    const html = await (await desk("/desk/queue")).text();
+    expect(html).toContain('class="logo"');
+    expect(html).toContain("data:image/png;base64,");
+    expect(html).toContain('id="theme-toggle"');
+  });
+});

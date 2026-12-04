@@ -61,7 +61,14 @@ Re-reviews in `reReviews` come after the batch, up to 15 per run. The wave is fr
 5. **Rewards.** If the token has reward programmes, answer the REWARD (stablecoins) or AIR (airdrops) table in `rewards`. `rewards` is always a list, even with one table: `"rewards": [{"section": "REWARD", "answers": {"REWARD-1": "no", "REWARD-2": "yes"}}]`. Leave it out when there are none. Every `yes` in it needs its own entry in `evidence`, like any other answer.
 6. **Codes.** Where a check's outcome is "coded by that business" (NATIVE-1, LST-4, EXCH-1, INDEX-2/3/4, AIR), give the code in `codes`; otherwise the engine sends it to the Scholar without one.
 7. **Public fields** (the summary every client shows; the Scholar approves it with the ruling). `what` (completes "What it is: …"), `why` (why this ruling, one or two sentences), `how` (how a user may or may not use it) are required; `know` (things to know) is optional. Plain words; no codes, rule numbers, exact figures, names, tool names, charity or version numbers. The engine refuses a draft that breaks these rules.
-8. **Submit** `POST /drafts` with `{assetId, section, answers, evidence, rewards, codes, confidence, publicFields, networks, cardUrl, supersedes}` (`supersedes` = the earlier ruling id for a re-review).
+8. **Briefing for the Scholar** (required; never shown to users). A short report he reads before deciding, written in full, plain sentences with correct grammar, as you would explain the token to a colleague who has never heard of it:
+   - `project`: two to four sentences on what the project is, who runs it and what it does.
+   - `token`: two to four sentences on what the token is and how it works for a holder: what it gives, where its value comes from, any rewards, staking or buybacks.
+   - `findings`: three to six findings that bear on the ruling, one full sentence each, in plain words (not notes like "CFTC order 2021").
+   - `uncertain`: what you could not confirm, one sentence each (an empty list if nothing).
+   - `reasoning`: two or three sentences on how the table's questions lead to this result, naming the deciding question in plain words.
+   Example: `"briefing": {"project": "…", "token": "…", "findings": ["…", "…"], "uncertain": [], "reasoning": "…"}`. The engine refuses a draft without it.
+9. **Submit** `POST /drafts` with `{assetId, section, answers, evidence, rewards, codes, confidence, publicFields, briefing, networks, cardUrl, supersedes}` (`supersedes` = the earlier ruling id for a re-review).
 
 If the engine answers `422` because the table routes elsewhere (for example FIAT-2 to CRYPTO), submit the routed table. If it says no status could be derived, raise a question.
 
@@ -100,6 +107,7 @@ Carried over from the old worker playbook at the 24 November 2026 switch-over. T
 - **Staking:**
   - If depositors' assets are lent at interest, the token is R1 whatever the interest's share (autoETH precedent). This includes when the interest reaching holders is unconfirmed but the depositors' assets are lent (sfrxETH, decided 13 November 2026).
   - Restaking pay from a haram service is haram.
+- **Fraud checks** (decided 4 December 2026): FIAT-4 and every "OUT" check count only a finding by a regulator or court of fraud, manipulation or misuse of reserves that is still current: unresolved, under appeal, or with the conduct continuing. A finding that has been settled, where the issuer met its terms and nothing shows the conduct continues, does not count: answer the check `no`, and mention the settled finding in the briefing's findings (it belongs to the trust rating, not the ruling).
 - **Native coins** such as BTC and ETH are non-monetary digital assets, not money. A foundation's marketing of interest-based products does not by itself make a neutral chain's coin Doubtful when the coin's value is not shown to depend on them (answer of 15 November 2026 on Algorand, Avalanche and Cosmos; written into NATIVE-2 when the Scholar approved the rule proposal on 24 November 2026).
 
 ## Public fields: wording rules

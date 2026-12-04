@@ -108,6 +108,20 @@ interface DraftBody {
   underlyingAssetId?: string;
   /** WRAP-4: the added feature's own table (yield through LST, rewards through REWARD). */
   feature?: { section: string; answers: Record<string, Answer>; codes?: Record<string, Code> };
+  /** A plain-language report for the Scholar, in full sentences. Internal only. */
+  briefing?: { project?: string; token?: string; findings?: string[]; uncertain?: string[]; reasoning?: string } | null;
+}
+
+/** Checks the Scholar's briefing; returns what is missing, or null when it is complete. */
+function briefingProblem(b: DraftBody["briefing"]): string | null {
+  const need = "briefing is required: {project, token, findings, uncertain, reasoning} in full, plain sentences";
+  if (!b || typeof b !== "object") return need;
+  for (const k of ["project", "token", "reasoning"] as const)
+    if (typeof b[k] !== "string" || b[k]!.trim().length < 30) return `briefing.${k} needs at least one full sentence`;
+  if (!Array.isArray(b.findings) || b.findings.filter((f) => typeof f === "string" && f.trim()).length < 2)
+    return "briefing.findings needs at least two findings, each a full sentence";
+  if (b.uncertain !== undefined && !Array.isArray(b.uncertain)) return "briefing.uncertain must be a list (it may be empty)";
+  return null;
 }
 
 const SEVERITY: Record<string, number> = { Halal: 0, "Check the company": 1, Doubtful: 2, Haram: 3 };
@@ -219,6 +233,8 @@ analyst.post("/drafts", async (c) => {
   const answered: Record<string, Answer> = { ...b.answers };
   for (const r of b.rewards ?? []) Object.assign(answered, r.answers);
   if (b.feature) Object.assign(answered, b.feature.answers);
+  const briefingIssue = briefingProblem(b.briefing);
+  if (briefingIssue) return c.json(fail(briefingIssue), 422);
   const floor = await qualityFloor(db, b.assetId, answered, b.evidence ?? {});
   if (floor) return c.json(fail(floor), 422);
 
@@ -241,10 +257,14 @@ analyst.post("/drafts", async (c) => {
   await db.batch([
     db.prepare(
       `INSERT INTO rulings (id, asset_id, criteria_version, status, code, class, confidence, review_type, deciding_check,
-         checks_structured, send_to_scholar, card_url, prepared_at, supersedes, created_at)
-       VALUES (?, ?, '1.0', ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+         checks_structured, send_to_scholar, card_url, prepared_at, supersedes, created_at, briefing)
+       VALUES (?, ?, '1.0', ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
     ).bind(id, b.assetId, outcome.status, outcome.code, b.section, b.confidence, reviewType, outcome.decidingCheckId,
-      outcome.sendToScholar ? 1 : 0, b.cardUrl ?? null, now, b.supersedes ?? null, now),
+      outcome.sendToScholar ? 1 : 0, b.cardUrl ?? null, now, b.supersedes ?? null, now,
+      JSON.stringify({ project: b.briefing!.project!.trim(), token: b.briefing!.token!.trim(),
+        findings: b.briefing!.findings!.filter((f) => typeof f === "string" && f.trim()).map((f) => f.trim()),
+        uncertain: (b.briefing!.uncertain ?? []).filter((f) => typeof f === "string" && f.trim()).map((f) => f.trim()),
+        reasoning: b.briefing!.reasoning!.trim() })),
     ...Object.entries(allAnswers).map(([checkId, answer]) => {
       const ev = b.evidence?.[checkId];
       return db.prepare("INSERT INTO ruling_checks (ruling_id, check_id, answer, evidence, source_url, accessed_at) VALUES (?, ?, ?, ?, ?, ?)")

@@ -23,7 +23,7 @@ beforeAll(async () => {
     ret("M-3", "X-3", "Withdrawn: x"),
     ruling("X-4", "M-4", "2026-11-28"), ret("M-4", "X-4", "Old"), ruling("X-4b", "M-4", "2026-11-30"), // a newer draft exists
   ]);
-  for (const stmt of sql.split(";").map((s) => s.trim()).filter((s) => s && !s.split("\n").every((l) => l.startsWith("--"))))
+  for (const stmt of sql.split(";").map((s: string) => s.trim()).filter((s: string) => s && !s.split("\n").every((l: string) => l.startsWith("--"))))
     await db.prepare(stmt).run();
 });
 
