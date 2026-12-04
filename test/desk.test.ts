@@ -405,3 +405,33 @@ describe("reopening a published ruling", () => {
     expect((await desk("/desk/rulings/P-draft/reopen", form({ note: "x", action: "keep" }))).status).toBe(422);
   });
 });
+
+describe("returned drafts reach the AI Analyst", () => {
+  it("returning a draft with a note gives the AI Analyst that note as an answer to act on", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class) VALUES ('SCCF-0960', 'Returned Coin', 'RTC', 'EXCH')").run();
+    await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, deciding_check, created_at)
+      VALUES ('RT-1', 'SCCF-0960', '1.0', 'Doubtful', 'D1', 'Low', 'First', 'EXCH-4', '2026-12-03')`).run();
+    expect((await desk("/desk/rulings/RT-1/return", form({ note: "Halal as a fee-discount token; holders should not stake it." }))).status).toBe(303);
+    const q = await db.prepare("SELECT question, answer, applied, ruling_id, answered_at FROM questions WHERE asset_id = 'SCCF-0960'").first<any>();
+    expect(q).toMatchObject({ question: "Returned by the Scholar: redraft this token following the answer.", answer: "Halal as a fee-discount token; holders should not stake it.", applied: 0, ruling_id: "RT-1" });
+    expect(q.answered_at).toBeTruthy();
+  });
+});
+
+describe("sorting the desk tables", () => {
+  it("the drafts table can be sorted by its columns, with result, old system and confidence given sortable values", async () => {
+    const html = await (await desk("/desk/queue")).text();
+    expect(html).toContain('class="sortable"');
+    expect(html).toMatch(/<th[^>]*data-sortable[^>]*>New result<\/th>/);
+    expect(html).toMatch(/<th[^>]*data-sortable[^>]*>Confidence<\/th>/);
+    expect(html).toMatch(/data-sort="[1-3]"/);
+    expect(html).toContain("function sortTable");
+  });
+
+  it("the Approved table can be sorted by token, class, result and date", async () => {
+    const html = await (await desk("/desk/library")).text();
+    expect(html).toContain('class="sortable"');
+    for (const col of ["Token", "Class", "Result", "Approved"]) expect(html).toMatch(new RegExp(`<th[^>]*data-sortable[^>]*>${col}</th>`));
+    expect(html).toMatch(/data-sort="\d-[HDRS]\d"/);
+  });
+});

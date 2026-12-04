@@ -49,10 +49,14 @@ export async function returnWithNote(db: D1Database, rulingId: string, note: str
   if (!note?.trim()) throw new Refused("A return needs a note");
   const r = await getRuling(db, rulingId);
   await assertOpen(db, r);
-  await db
-    .prepare("INSERT INTO events (asset_id, ruling_id, type, at, detail) VALUES (?, ?, 'Return', ?, ?)")
-    .bind(r.asset_id, r.id, now(), note.trim())
-    .run();
+  const at = now();
+  // The note also reaches the AI Analyst as an answered question, so it redrafts the token first on its next run.
+  await db.batch([
+    db.prepare("INSERT INTO events (asset_id, ruling_id, type, at, detail) VALUES (?, ?, 'Return', ?, ?)").bind(r.asset_id, r.id, at, note.trim()),
+    db.prepare(`INSERT INTO questions (id, asset_id, ruling_id, question, answer, answered_at, applied)
+      VALUES (?, ?, ?, 'Returned by the Scholar: redraft this token following the answer.', ?, ?, 0)`)
+      .bind(crypto.randomUUID(), r.asset_id, r.id, note.trim(), at),
+  ]);
 }
 
 /**
