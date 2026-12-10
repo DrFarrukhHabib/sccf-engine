@@ -13,7 +13,9 @@ const CANDIDATES = `
   gaps AS (
     SELECT a.id, a.name, a.ticker, a.class, a.cmc_id, c.id AS ruling_id,
       (COALESCE(TRIM(p.what), '') = '' OR COALESCE(TRIM(p.why), '') = '' OR COALESCE(TRIM(p.how), '') = '') AS no_summary,
-      NOT EXISTS (SELECT 1 FROM network_addresses n WHERE n.asset_id = a.id) AS no_networks
+      NOT EXISTS (SELECT 1 FROM network_addresses n WHERE n.asset_id = a.id AND (n.ruling_id IS NULL OR (
+        EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = n.ruling_id AND s.role IN ('approved', 'standing'))
+        AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = n.ruling_id AND e.type = 'Return')))) AS no_networks
     FROM cur c JOIN assets a ON a.id = c.asset_id LEFT JOIN public_fields p ON p.ruling_id = c.id
     WHERE c.rn = 1
       AND NOT EXISTS (

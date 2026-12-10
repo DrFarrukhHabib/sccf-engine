@@ -30,7 +30,7 @@ Every endpoint returns rulings in this one shape, the same for every client. Sho
   "name": "USD Coin",
   "ticker": "USDC",
   "coingeckoId": "usd-coin",
-  "networks": [{ "network": "Ethereum", "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" }],
+  "networks": [{ "network": "Ethereum", "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "verified": false }],
   "class": "FIAT",
   "status": "Halal",
   "usageLine": "You may hold, buy, sell and use this token. Use it only in permissible activities.",
@@ -64,7 +64,7 @@ Every endpoint returns rulings in this one shape, the same for every client. Sho
 | `assetId` | The engine's id for the token (`SCCF-####`). Stable; use it as your key. |
 | `name`, `ticker` | Display name and ticker. Tickers are not unique across all tokens. |
 | `coingeckoId` | CoinGecko id, when known. |
-| `networks` | Chains and contract addresses (`address` is `native` for a chain's own coin). May be empty for older records. |
+| `networks` | Chains and contract addresses given with this ruling (`address` is `native` for a chain's own coin). May be empty for older records. `verified` is `false` until the address has been checked on-chain: do not use an unverified address to decide whether a swap is allowed. |
 | `class` | The SCCF category that ruled it (e.g. `FIAT` stablecoin, `NATIVE` chain coin, `EXCH` exchange or governance token, `UTIL` utility, `MEME`). |
 | `status` | One of `Halal`, `Doubtful`, `Haram`, `Haram: not an asset`, `Check the company` (tokenized shares: screen the company). |
 | `usageLine` | One-line instruction for the user. Show it with the status. |

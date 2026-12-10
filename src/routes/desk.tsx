@@ -115,9 +115,11 @@ export function createDesk(opts: DeskOptions = {}) {
       .bind(r.asset_id, r.id).all<Record<string, any>>()).results;
     const deciding = await db.prepare("SELECT question FROM catalog_checks WHERE id = ? AND version = ?")
       .bind(r.deciding_check, r.criteria_version).first<{ question: string }>();
+    const networks = (await db.prepare("SELECT network, address FROM network_addresses WHERE ruling_id = ? ORDER BY network, address")
+      .bind(r.id).all<Record<string, string>>()).results;
     const publicText = await db.prepare("SELECT what, why, how, know, usage_line FROM public_fields WHERE ruling_id = ?").bind(r.id).first<Record<string, string | null>>();
     return c.html(<RulingPage r={r} checks={checks} changes={changes} previous={previous} isOpen={open}
-      questions={questions} decidingText={deciding?.question ?? null} publicText={publicText} published={await isPublic(db, r.id)} />);
+      questions={questions} decidingText={deciding?.question ?? null} publicText={publicText} networks={networks} published={await isPublic(db, r.id)} />);
   });
 
   desk.get("/rulings/:id/card", async (c) => {
