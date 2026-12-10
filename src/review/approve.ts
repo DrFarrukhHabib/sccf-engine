@@ -50,6 +50,30 @@ export async function approve(db: D1Database, rulingId: string, by: string): Pro
   await sign(db, r, "approved", by, `Approved by ${by}`);
 }
 
+/**
+ * Approves several drafts at once ("Approve all matching") in two database calls, however many there are,
+ * because the free plan allows only 50 queries per request. Drafts that are no longer open, or that have an
+ * answer waiting that came after them, are skipped. Returns the ids approved.
+ */
+export async function approveMany(db: D1Database, ids: string[], by: string): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const { results } = await db.prepare(
+    `SELECT r.id, r.asset_id FROM rulings r WHERE r.id IN (SELECT value FROM json_each(?1))
+       AND NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = r.id AND s.role IN ('approved', 'standing'))
+       AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')
+       AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.answer IS NOT NULL AND q.applied = 0
+             AND (q.ruling_id = r.id OR (q.ruling_id IS NULL AND q.asset_id = r.asset_id)) AND q.answered_at > r.created_at)`,
+  ).bind(JSON.stringify(ids)).all<{ id: string; asset_id: string }>();
+  if (results.length === 0) return [];
+  const at = now();
+  await db.batch(results.flatMap((r) => [
+    db.prepare("INSERT INTO signatures (ruling_id, role, by_whom, at) VALUES (?, 'approved', ?, ?)").bind(r.id, by, at),
+    db.prepare("INSERT INTO events (asset_id, ruling_id, type, at, detail) VALUES (?, ?, 'Approval', ?, ?)").bind(r.asset_id, r.id, at, `Approved by ${by}`),
+    db.prepare("UPDATE assets SET next_review = date(?, '+6 months') WHERE id = ?").bind(at, r.asset_id),
+  ]));
+  return results.map((r) => r.id);
+}
+
 /** The Scholar sends a draft back. The note is required: it tells the analyst what to fix. */
 export async function returnWithNote(db: D1Database, rulingId: string, note: string): Promise<void> {
   if (!note?.trim()) throw new Refused("A return needs a note");

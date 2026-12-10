@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { certsProvider, verifyAccess, type AccessConfig, type KeyProvider } from "../auth/access";
 import { hashKey, newKey } from "../auth/keys";
 import type { Answer } from "../db/types";
-import { approve, isPublic, Refused, reopen, returnWithNote, withdraw } from "../review/approve";
+import { approve, approveMany, isPublic, Refused, reopen, returnWithNote, withdraw } from "../review/approve";
 import { compare } from "../review/compare";
 import type { Bindings } from "../index";
 import { fastLane, freezeWave, waveProgress } from "../waves";
@@ -77,7 +77,7 @@ export function createDesk(opts: DeskOptions = {}) {
   desk.post("/approve-matching", async (c) => {
     const db = c.env.DB;
     const { results } = await db.prepare(`SELECT r.id FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${MATCHING}`).all<{ id: string }>();
-    for (const { id } of results) await approve(db, id, c.get("scholar"));
+    await approveMany(db, results.map((r) => r.id), c.get("scholar"));
     return c.redirect("/desk/queue#matching", 303);
   });
 
