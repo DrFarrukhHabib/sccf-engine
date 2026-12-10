@@ -292,8 +292,8 @@ analyst.post("/drafts", async (c) => {
     db.prepare("INSERT INTO events (asset_id, ruling_id, type, at, detail) VALUES (?, ?, ?, ?, ?)")
       .bind(b.assetId, id, reviewType, now, `Draft prepared: ${outcome.status}, ${outcome.code} via ${outcome.decidingCheckId}`),
     ...(b.networks ?? []).map((n) =>
-      db.prepare("INSERT OR IGNORE INTO network_addresses (asset_id, network, address, source, checked_at) VALUES (?, ?, ?, 'analyst', ?)")
-        .bind(b.assetId, n.network.trim(), n.address.trim(), now)),
+      db.prepare("INSERT OR IGNORE INTO network_addresses (asset_id, ruling_id, network, address, source, checked_at) VALUES (?, ?, ?, ?, 'analyst', ?)")
+        .bind(b.assetId, id, n.network.trim(), n.address.trim(), now)),
   ]);
 
   return c.json({ rulingId: id, ...outcome }, 201);

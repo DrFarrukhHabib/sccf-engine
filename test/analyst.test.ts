@@ -107,13 +107,15 @@ describe("analyst door", () => {
     expect(((await res.json()) as any).error).toMatch(/why/);
   });
 
-  it("records the token's networks and contract addresses, once each", async () => {
+  it("records the token's networks and contract addresses with the draft that gave them, once each", async () => {
     await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class) VALUES ('SCCF-0211', 'Net Coin', 'NET', 'FIAT')").run();
     const networks = [{ network: "Ethereum", address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" }, { network: "Solana", address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" }];
-    expect((await post("/analyst/drafts", { ...usdcDraft, assetId: "SCCF-0211", networks })).status).toBe(201);
-    expect((await post("/analyst/drafts", { ...usdcDraft, assetId: "SCCF-0211", networks })).status).toBe(201);
-    const rows = await db.prepare("SELECT network, address FROM network_addresses WHERE asset_id = 'SCCF-0211' ORDER BY network").all();
-    expect(rows.results).toEqual(networks);
+    const first = (await (await post("/analyst/drafts", { ...usdcDraft, assetId: "SCCF-0211", networks: [...networks, networks[0]] })).json()) as any;
+    const second = (await (await post("/analyst/drafts", { ...usdcDraft, assetId: "SCCF-0211", networks })).json()) as any;
+    for (const { rulingId } of [first, second]) {
+      const rows = await db.prepare("SELECT network, address FROM network_addresses WHERE ruling_id = ? ORDER BY network").bind(rulingId).all();
+      expect(rows.results).toEqual(networks);
+    }
     expect((await post("/analyst/drafts", { ...usdcDraft, assetId: "SCCF-0211", networks: [{ network: "", address: "x" }] })).status).toBe(422);
   });
 

@@ -616,3 +616,18 @@ describe("the Rulebook is easy to read at a glance", () => {
     expect(html).toContain('class="jump"');
   });
 });
+
+describe("contract addresses on the ruling page", () => {
+  it("shows the chains and addresses given with this draft, marked as not yet checked", async () => {
+    await ruling("NET-1");
+    await db.batch([
+      db.prepare("INSERT INTO public_fields (ruling_id, what, why, how) VALUES ('NET-1', 'a dollar stablecoin', 'Because.', 'Spot only.')"),
+      db.prepare("INSERT INTO network_addresses (asset_id, ruling_id, network, address) VALUES ('SCCF-0104', 'NET-1', 'Ethereum', '0xDESKADDRESS')"),
+      db.prepare("INSERT INTO network_addresses (asset_id, network, address) VALUES ('SCCF-0104', 'Base', '0xOTHERDRAFT')"),
+    ]);
+    const html = await (await desk("/desk/rulings/NET-1")).text();
+    expect(html).toContain("0xDESKADDRESS");
+    expect(html).not.toContain("0xOTHERDRAFT");
+    expect(html).toContain("Not yet checked on-chain.");
+  });
+});

@@ -280,9 +280,9 @@ const Briefing = ({ json }: { json: string | null }) => {
 
 const ANSWER_LABEL: Record<string, string> = { yes: "Yes", no: "No", not_found: "Not found" };
 
-export const RulingPage = ({ r, checks, changes, previous, isOpen, questions, decidingText, publicText = null, published = false }: {
+export const RulingPage = ({ r, checks, changes, previous, isOpen, questions, decidingText, publicText = null, networks = [], published = false }: {
   r: Row; checks: Row[]; changes: Change[] | null; previous: Row | null; isOpen: boolean; questions: Row[]; decidingText: string | null;
-  publicText?: Row | null; published?: boolean;
+  publicText?: Row | null; networks?: Row[]; published?: boolean;
 }) => (
   <Layout title={`${r.name} (${r.ticker})`} active="/desk/queue">
     <a class="back" href="/desk/queue">← Back to To do</a>
@@ -317,6 +317,10 @@ export const RulingPage = ({ r, checks, changes, previous, isOpen, questions, de
             <tr><td>Why this ruling</td><td>{publicText.why ?? <span class="flag">Missing</span>}</td></tr>
             <tr><td>How to use it</td><td>{publicText.how ?? <span class="flag">Missing</span>}</td></tr>
             <tr><td>Things to know</td><td>{publicText.know ?? <span class="muted">None</span>}</td></tr>
+            <tr id="networks"><td>Chains and addresses</td><td>{networks.length
+              ? networks.map((n) => <div><b>{n.network}</b> <code>{n.address}</code></div>)
+              : <span class="muted">None given with this draft</span>}
+              <br /><span class="muted">Not yet checked on-chain.</span></td></tr>
           </tbody>
         </table>
       </Section>

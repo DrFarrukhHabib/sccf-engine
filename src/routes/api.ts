@@ -32,7 +32,27 @@ interface Row {
   name: string; ticker: string; class: string; coingecko_id: string | null; next_review: string | null; card_json: string | null;
   what: string | null; why: string | null; how: string | null; know: string | null;
 }
-type Networks = Map<string, { network: string; address: string }[]>;
+interface AddressRow { asset_id: string; ruling_id: string | null; network: string; address: string; verified: number; approved: number }
+type Networks = Map<string, AddressRow[]>;
+/** Whether an address row came from a ruling the Scholar approved (and did not withdraw), or predates per-ruling addresses. */
+const ADDRESS_APPROVED = `(n.ruling_id IS NULL OR (
+  EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = n.ruling_id AND s.role IN ('approved', 'standing'))
+  AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = n.ruling_id AND e.type = 'Return')))`;
+
+/**
+ * The addresses shown with a record: those submitted with that ruling. A record whose ruling submitted none (older
+ * rulings) shows the addresses of the token's earlier approved rulings instead. A waiting or returned draft's
+ * addresses are never shown with an approved record. `verified` stays false until addresses are checked on-chain.
+ */
+function addressesFor(rows: AddressRow[], rulingId: string) {
+  const own = rows.filter((n) => n.ruling_id === rulingId);
+  const chosen = own.length ? own : rows.filter((n) => n.approved === 1);
+  const seen = new Set<string>();
+  return chosen.filter((n) => {
+    const k = `${n.network.toLowerCase()}|${n.address.toLowerCase()}`;
+    return seen.has(k) ? false : (seen.add(k), true);
+  }).map((n) => ({ network: n.network, address: n.address, verified: n.verified === 1 }));
+}
 
 /** The standard ruling record, version 1: the only shape that leaves the engine. No codes, checks, trust rating or market data. */
 function present(r: Row, networks: Networks) {
@@ -41,7 +61,7 @@ function present(r: Row, networks: Networks) {
   const lastReviewed = (r.prepared_at ?? r.created_at).slice(0, 10);
   return {
     recordVersion: RECORD_VERSION, rulingId: r.id,
-    assetId: r.asset_id, name: r.name, ticker: r.ticker, coingeckoId: r.coingecko_id, networks: networks.get(r.asset_id) ?? [], class: r.class,
+    assetId: r.asset_id, name: r.name, ticker: r.ticker, coingeckoId: r.coingecko_id, networks: addressesFor(networks.get(r.asset_id) ?? [], r.id), class: r.class,
     status: card.statusLabel ?? r.status, usageLine: card.usageLine ?? null,
     summary: { whatItIs: r.what, why: r.why, howToUse: r.how, thingsToKnow: r.know },
     tiles: card.tiles ?? [], activity: card.activity ?? null,
@@ -65,9 +85,10 @@ async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary
   const signedRows = (await db.prepare(`SELECT ${COLS} FROM (${SIGNED}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id
       WHERE x.rn = 1 ${only("x.asset_id", "?2")} ORDER BY x.asset_id`).bind(...(ids ? [asOf, ids] : [asOf])).all<Row>()).results;
   const nets: Networks = new Map();
-  const addr = db.prepare(`SELECT asset_id, network, address FROM network_addresses WHERE 1 = 1 ${only("asset_id", "?1")} ORDER BY network, address`);
-  for (const n of (await (ids ? addr.bind(ids) : addr).all<{ asset_id: string; network: string; address: string }>()).results)
-    nets.set(n.asset_id, [...(nets.get(n.asset_id) ?? []), { network: n.network, address: n.address }]);
+  const addr = db.prepare(`SELECT n.asset_id, n.ruling_id, n.network, n.address, n.verified, ${ADDRESS_APPROVED} AS approved
+    FROM network_addresses n WHERE 1 = 1 ${only("n.asset_id", "?1")} ORDER BY n.network, n.address`);
+  for (const n of (await (ids ? addr.bind(ids) : addr).all<AddressRow>()).results)
+    nets.set(n.asset_id, [...(nets.get(n.asset_id) ?? []), n]);
   const signed = new Map(signedRows.map((r) => [r.asset_id, r]));
   const items = new Map<string, Item>([...signed].map(([k, r]) => [k, present(r, nets)]));
   if (opts.preliminary && !opts.asOf) {
@@ -152,7 +173,10 @@ api.get("/lookup", async (c) => {
   } else {
     return c.json({ error: "Give one of coingeckoId, cmcId, ticker, or network and address", poweredBy: POWERED_BY }, 400);
   }
-  const rulings = await currentRulings(db, { preliminary: c.get("preliminary"), assetIds: ids });
+  let rulings = await currentRulings(db, { preliminary: c.get("preliminary"), assetIds: ids });
+  // By address: only tokens whose shown record carries that address (not one from a waiting or returned draft).
+  if (network && address)
+    rulings = rulings.filter((r) => r.networks.some((n) => n.network.toLowerCase() === network.toLowerCase() && n.address.toLowerCase() === address.toLowerCase()));
   return c.json({ poweredBy: POWERED_BY, count: rulings.length, rulings });
 });
 
