@@ -6,6 +6,9 @@ import { CODE_BY_ID, CODES, outcomeStatus, SECTIONS, STANDING } from "../ruleboo
 import { Layout, Section, Status } from "./layout";
 import { ANALYST_SCHEDULE_TEXT, dubaiTime, nextAnalystRun } from "../schedule";
 
+/** A link target only if it is a plain web address; anything else (a script link) is never made clickable. */
+const safeUrl = (u: unknown): string | null => (typeof u === "string" && /^https?:\/\/[^\s"'<>]+$/i.test(u.trim()) ? u.trim() : null);
+
 type Row = Record<string, any>;
 
 const optionsOf = (json: string | null): string[] => {
@@ -299,7 +302,7 @@ export const RulingPage = ({ r, checks, changes, previous, isOpen, questions, de
         {r.earlier_status && <>Earlier published: {r.earlier_status} · </>}
         {previous && <>Earlier ruling: <Status status={previous.status} code={previous.code} /> · </>}
         Table {r.class ?? ""} · criteria {r.criteria_version} · <a href={`/desk/rulings/${r.id}/card`}>See the card as users will</a>
-        {r.card_url && <> · <a href={r.card_url}>Ruling report</a></>}
+        {safeUrl(r.card_url) && <> · <a href={safeUrl(r.card_url)!} target="_blank" rel="noopener noreferrer">Ruling report</a></>}
       </p>
     </Section>
 
@@ -380,7 +383,7 @@ export const RulingPage = ({ r, checks, changes, previous, isOpen, questions, de
             <tr>
               <td><b>{c.check_id}</b>{c.question && <><br /><span class="muted">{c.question}</span></>}</td>
               <td><span class={`ans ans-${c.answer}`}>{ANSWER_LABEL[c.answer] ?? c.answer}</span></td><td>{c.evidence ?? ""}</td>
-              <td>{c.source_url ? <a href={c.source_url}>source</a> : ""}</td>
+              <td>{safeUrl(c.source_url) ? <a href={safeUrl(c.source_url)!} target="_blank" rel="noopener noreferrer">source</a> : (c.source_url ?? "")}</td>
             </tr>
           ))}
         </tbody>
