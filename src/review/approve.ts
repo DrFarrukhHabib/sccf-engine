@@ -35,6 +35,15 @@ async function sign(db: D1Database, r: RulingRow, role: "approved" | "standing",
 async function assertOpen(db: D1Database, r: RulingRow) {
   if (await hasSignature(db, r.id)) throw new Refused(`Ruling ${r.id} is already approved`);
   if (await wasReturned(db, r.id)) throw new Refused(`Ruling ${r.id} was returned; a new draft must replace it`);
+  // A replaced draft must never be decided: approving it would publish it over the newer draft or ruling.
+  if (await db.prepare("SELECT 1 FROM rulings WHERE supersedes = ? LIMIT 1").bind(r.id).first())
+    throw new Refused("This draft has been replaced by a newer draft. Open the token's newest draft instead.");
+  const newer = await db.prepare(
+    `SELECT 1 FROM rulings n JOIN signatures s ON s.ruling_id = n.id AND s.role IN ('approved', 'standing')
+     WHERE n.asset_id = ? AND n.id != ? AND n.created_at > ?
+       AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = n.id AND e.type = 'Return') LIMIT 1`,
+  ).bind(r.asset_id, r.id, r.created_at).first();
+  if (newer) throw new Refused("A newer ruling of this token is already approved, so this older draft can no longer be decided.");
   const pending = await db.prepare(
     `SELECT 1 FROM questions WHERE answer IS NOT NULL AND applied = 0
        AND (ruling_id = ? OR (ruling_id IS NULL AND asset_id = ?)) AND answered_at > ? LIMIT 1`,
