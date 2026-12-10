@@ -186,8 +186,18 @@ async function qualityFloor(db: D1Database, assetId: string, answers: Record<str
 analyst.post("/drafts", async (c) => {
   const db = c.env.DB;
   const b = await c.req.json<DraftBody>();
-  const asset = await db.prepare("SELECT id FROM assets WHERE id = ?").bind(b.assetId).first();
+  const asset = await db.prepare("SELECT id, class FROM assets WHERE id = ?").bind(b.assetId).first<{ id: string; class: string }>();
   if (!asset) return c.json(fail(`Unknown asset ${b.assetId}`), 422);
+  // Clear refusals instead of database errors for malformed input.
+  if (typeof b.section !== "string" || !b.section.trim()) return c.json(fail("section is required: the catalog table that rules the token"), 422);
+  if (!["High", "Medium", "Low"].includes(b.confidence)) return c.json(fail("confidence must be High, Medium or Low"), 422);
+  for (const set of [b.answers, ...(Array.isArray(b.rewards) ? b.rewards.map((r) => r?.answers) : []), b.feature?.answers]) {
+    if (set === undefined) continue;
+    if (!set || typeof set !== "object" || Array.isArray(set)) return c.json(fail("answers must be an object: {checkId: yes | no | not_found}"), 422);
+    for (const [id, a] of Object.entries(set))
+      if (!["yes", "no", "not_found"].includes(a as string)) return c.json(fail(`${id}: answer yes, no or not_found (got "${String(a)}")`), 422);
+  }
+  if (b.underlyingAssetId && b.underlyingAssetId === b.assetId) return c.json(fail("underlyingAssetId must name another token"), 422);
   if (b.networks !== undefined && !Array.isArray(b.networks)) return c.json(fail("networks must be a list: [{network, address}]"), 422);
   if (b.rewards !== undefined && !Array.isArray(b.rewards)) return c.json(fail("rewards must be a list: [{section, answers}]"), 422);
 
@@ -217,6 +227,9 @@ analyst.post("/drafts", async (c) => {
   try {
     const zero = deriveOutcome(catalog, "ZERO", Object.fromEntries(zeroIds.map((id) => [id, b.answers[id]])));
     if (zero.route === "WRAP" && b.section !== "WRAP") return c.json(fail("ZERO-2 says this is a bridged or wrapped copy: submit it through WRAP"), 422);
+    if (b.section === "WRAP" && zero.route !== "WRAP")
+      return c.json(fail("Only a bridged or wrapped copy is ruled through WRAP: ZERO-2 must be yes, otherwise use the token's own table"), 422);
+    if (b.section === "ZERO") return c.json(fail("ZERO is the first step, not a table: submit the token's own table"), 422);
     outcome = zero.status ? zero : deriveOutcome(catalog, b.section, b.answers, b.codes);
     for (const r of b.rewards ?? []) outcome.rewardRulings.push(...deriveOutcome(catalog, r.section, r.answers).rewardRulings);
   } catch (e) {
@@ -241,6 +254,8 @@ analyst.post("/drafts", async (c) => {
   }
   if (outcome.route) return c.json(fail(`This table routes to ${outcome.route}: submit the answers for that table`), 422);
   if (!outcome.status || !outcome.code) return c.json(fail("No status or code could be derived: raise a question for the Scholar"), 422);
+  // A table other than the token's registered class is allowed (a table can route elsewhere), but the Scholar decides it.
+  if (b.section !== asset.class) outcome.sendToScholar = true;
   // A supplied code must belong to the derived status: "Halal, R2" or "Halal, R7" is a contradiction.
   if (!codeFitsStatus(outcome.status, outcome.code))
     return c.json(fail(`${outcome.decidingCheckId} gives ${outcome.status}, but the code ${outcome.code} belongs to another status: give one of ${CODES_BY_STATUS[outcome.status].join(", ")}`), 422);
@@ -307,6 +322,21 @@ analyst.post("/drafts", async (c) => {
   return c.json({ rulingId: id, ...outcome }, 201);
 });
 
+/** Checks that a token and ruling named in a request exist and belong together; returns what is wrong, or null. */
+async function unknownRefs(db: D1Database, assetId: unknown, rulingId: unknown, assetRequired: boolean): Promise<string | null> {
+  if (assetId === undefined || assetId === null || assetId === "") {
+    if (assetRequired) return "assetId is required";
+  } else if (typeof assetId !== "string" || !(await db.prepare("SELECT 1 FROM assets WHERE id = ?").bind(assetId).first())) {
+    return `Unknown asset ${String(assetId)}`;
+  }
+  if (rulingId !== undefined && rulingId !== null && rulingId !== "") {
+    const r = typeof rulingId === "string" ? await db.prepare("SELECT asset_id FROM rulings WHERE id = ?").bind(rulingId).first<{ asset_id: string }>() : null;
+    if (!r) return `Unknown ruling ${String(rulingId)}`;
+    if (assetId && r.asset_id !== assetId) return `Ruling ${String(rulingId)} belongs to ${r.asset_id}, not ${String(assetId)}`;
+  }
+  return null;
+}
+
 analyst.post("/questions", async (c) => {
   const b = await c.req.json<{
     assetId?: string; rulingId?: string; question?: string; about?: string;
@@ -325,6 +355,8 @@ analyst.post("/questions", async (c) => {
   const notFound = (Array.isArray(b.notFound) ? b.notFound : []).map((n) => String(n).trim()).filter(Boolean);
   const options = Array.isArray(b.options) ? b.options.map((o) => String(o).trim()).filter(Boolean) : [];
   if (b.options && (options.length < 2 || options.length > 5)) return c.json(fail("Give 2 to 5 options, or none"), 422);
+  const problem = await unknownRefs(c.env.DB, b.assetId, b.rulingId, false);
+  if (problem) return c.json(fail(problem), 422);
   const id = crypto.randomUUID();
   await c.env.DB.prepare("INSERT INTO questions (id, asset_id, ruling_id, question, context, options_json) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(id, b.assetId ?? null, b.rulingId ?? null, question, JSON.stringify({ about, facts, notFound }), options.length ? JSON.stringify(options) : null)
@@ -372,6 +404,8 @@ analyst.post("/questions/:id/applied", async (c) => {
 analyst.post("/events", async (c) => {
   const b = await c.req.json<{ assetId: string; rulingId?: string; type: string; detail?: string }>();
   if (!ANALYST_EVENTS.includes(b.type)) return c.json(fail(`Analysts cannot log "${b.type}" events`), 422);
+  const problem = await unknownRefs(c.env.DB, b.assetId, b.rulingId, true);
+  if (problem) return c.json(fail(problem), 422);
   await c.env.DB.prepare("INSERT INTO events (asset_id, ruling_id, type, at, detail) VALUES (?, ?, ?, ?, ?)")
     .bind(b.assetId, b.rulingId ?? null, b.type, new Date().toISOString(), b.detail ?? null)
     .run();
