@@ -112,7 +112,7 @@ describe("the whole check", () => {
     await db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('analyst_seen', ?)").bind(hoursAgo(6)).run();
     const listings = Array.from({ length: 500 }, (_, i) => ({ id: i + 1, symbol: `T${i}`, name: `T${i}`, cmc_rank: i + 1 }));
     await runDaily({ DB: db, BACKUPS: env.BACKUPS } as any, { listings: async () => listings, writeRegister: async () => {} });
-    const quiet = async () => Response.json({ data: { viewer: { accounts: [{ reads: [{ sum: { rowsRead: 40_000, rowsWritten: 900 }, dimensions: { date: "2026-12-09" } }], storage: [] }] } } });
+    const quiet = async () => Response.json({ data: { viewer: { accounts: [{ d1AnalyticsAdaptiveGroups: [{ sum: { rowsRead: 40_000, rowsWritten: 900 }, dimensions: { date: "2026-12-09" } }], d1StorageAdaptiveGroups: [] }] } } });
     const h = await runHealth({ DB: db, BACKUPS: env.BACKUPS, CF_ACCOUNT_ID: "acct", CF_ANALYTICS_TOKEN: "tok" }, new Date(Date.now() + 90 * 60_000), { fetch: quiet });
     expect(h.checks.filter((c) => c.level !== "green")).toEqual([]);
     expect(h.level).toBe("green");

@@ -26,43 +26,53 @@ const mb = (n: number) => (n >= 1_000_000_000 ? `${(n / 1_000_000_000).toFixed(2
 export interface DayUsage { date: string; rowsRead: number; rowsWritten: number }
 export interface AccountUsage { days: DayUsage[]; storageBytes: number | null }
 
-const QUERY = `query D1Usage($accountTag: string!, $start: Date!, $end: Date!) {
+const READS_QUERY = `query D1Usage($accountTag: string!, $start: Date!, $end: Date!) {
   viewer { accounts(filter: { accountTag: $accountTag }) {
-    reads: d1AnalyticsAdaptiveGroups(limit: 100, filter: { date_geq: $start, date_leq: $end }) {
-      sum { rowsRead rowsWritten } dimensions { date }
-    }
-    storage: d1StorageAdaptiveGroups(limit: 1000, filter: { date_geq: $start, date_leq: $end }) {
-      max { databaseSizeBytes } dimensions { date databaseId }
-    }
+    d1AnalyticsAdaptiveGroups(limit: 100, filter: { date_geq: $start, date_leq: $end }) { sum { rowsRead rowsWritten } dimensions { date } }
+  } }
+}`;
+const STORAGE_QUERY = `query D1Storage($accountTag: string!, $start: Date!, $end: Date!) {
+  viewer { accounts(filter: { accountTag: $accountTag }) {
+    d1StorageAdaptiveGroups(limit: 1000, filter: { date_geq: $start, date_leq: $end }) { max { databaseSizeBytes } dimensions { date databaseId } }
   } }
 }`;
 
-/** Yesterday's and today's account-wide reads and writes (UTC days), and the account's total storage if Cloudflare reports it. */
-export async function fetchAccountUsage(accountId: string, token: string, now: Date, f: Fetch = (u, i) => fetch(u, i)): Promise<AccountUsage> {
+async function graphql(query: string, accountId: string, token: string, now: Date, f: Fetch): Promise<any> {
   const day = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString().slice(0, 10);
   const res = await f("https://api.cloudflare.com/client/v4/graphql", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ query: QUERY, variables: { accountTag: accountId, start: day(1), end: day(0) } }),
+    body: JSON.stringify({ query, variables: { accountTag: accountId, start: day(1), end: day(0) } }),
   });
   if (!res.ok) throw new Error(`Cloudflare answered ${res.status}`);
   const body = await res.json<any>();
   if (body.errors?.length) throw new Error(String(body.errors[0]?.message ?? "unknown error"));
   const account = body.data?.viewer?.accounts?.[0];
   if (!account) throw new Error("no account in the answer (check CF_ACCOUNT_ID)");
+  return account;
+}
+
+/**
+ * Yesterday's and today's account-wide reads and writes (UTC days), and the account's total storage.
+ * Storage is asked for separately and is null if Cloudflare does not answer it, so it never hides reads and writes.
+ */
+export async function fetchAccountUsage(accountId: string, token: string, now: Date, f: Fetch = (u, i) => fetch(u, i)): Promise<AccountUsage> {
+  const reads = await graphql(READS_QUERY, accountId, token, now, f);
   const byDate = new Map<string, DayUsage>();
-  for (const g of account.reads ?? []) {
+  for (const g of reads.d1AnalyticsAdaptiveGroups ?? []) {
     const d = byDate.get(g.dimensions.date) ?? { date: g.dimensions.date, rowsRead: 0, rowsWritten: 0 };
     d.rowsRead += g.sum.rowsRead ?? 0; d.rowsWritten += g.sum.rowsWritten ?? 0;
     byDate.set(d.date, d);
   }
   // Storage: the newest day's size of each database, added up.
   let storageBytes: number | null = null;
-  const storage: any[] = account.storage ?? [];
-  if (storage.length) {
-    const newest = storage.reduce((m, g) => (g.dimensions.date > m ? g.dimensions.date : m), "");
-    storageBytes = storage.filter((g) => g.dimensions.date === newest).reduce((s, g) => s + (g.max?.databaseSizeBytes ?? 0), 0);
-  }
+  try {
+    const storage: any[] = (await graphql(STORAGE_QUERY, accountId, token, now, f)).d1StorageAdaptiveGroups ?? [];
+    if (storage.length) {
+      const newest = storage.reduce((m, g) => (g.dimensions.date > m ? g.dimensions.date : m), "");
+      storageBytes = storage.filter((g) => g.dimensions.date === newest).reduce((s, g) => s + (g.max?.databaseSizeBytes ?? 0), 0);
+    }
+  } catch { storageBytes = null; }
   return { days: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)), storageBytes };
 }
 

@@ -3,14 +3,15 @@ import { describe, expect, it } from "vitest";
 import { fetchAccountUsage, usageCheck } from "../src/usage";
 
 const NOW = new Date("2026-12-10T04:47:00Z");
-const answer = (reads: [string, number, number][], storage: [string, string, number][] = []) => async (_u: string, init?: RequestInit) => {
+const answer = (reads: [string, number, number][], storage: [string, string, number][] | "refuse" = []) => async (_u: string, init?: RequestInit) => {
   const body = JSON.parse(String(init?.body));
   expect(body.variables).toEqual({ accountTag: "acct", start: "2026-12-09", end: "2026-12-10" });
   expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer tok");
-  return Response.json({ data: { viewer: { accounts: [{
-    reads: reads.map(([date, r, w]) => ({ sum: { rowsRead: r, rowsWritten: w }, dimensions: { date } })),
-    storage: storage.map(([date, databaseId, b]) => ({ max: { databaseSizeBytes: b }, dimensions: { date, databaseId } })),
-  }] } } });
+  if (String(body.query).includes("d1StorageAdaptiveGroups")) {
+    if (storage === "refuse") return Response.json({ data: null, errors: [{ message: "unknown field databaseSizeBytes" }] });
+    return Response.json({ data: { viewer: { accounts: [{ d1StorageAdaptiveGroups: storage.map(([date, databaseId, b]) => ({ max: { databaseSizeBytes: b }, dimensions: { date, databaseId } })) }] } } });
+  }
+  return Response.json({ data: { viewer: { accounts: [{ d1AnalyticsAdaptiveGroups: reads.map(([date, r, w]) => ({ sum: { rowsRead: r, rowsWritten: w }, dimensions: { date } })) }] } } });
 };
 const ENV = { DB: env.DB, CF_ACCOUNT_ID: "acct", CF_ANALYTICS_TOKEN: "tok" };
 
@@ -22,6 +23,13 @@ describe("database usage check", () => {
     ));
     expect(u.days).toEqual([{ date: "2026-12-09", rowsRead: 1_500_000, rowsWritten: 3_000 }, { date: "2026-12-10", rowsRead: 200_000, rowsWritten: 300 }]);
     expect(u.storageBytes).toBe(25);
+  });
+
+  it("still reports reads and writes when Cloudflare refuses the storage question", async () => {
+    const c = await usageCheck(ENV, NOW, answer([["2026-12-09", 1_000_000, 100]], "refuse"));
+    expect(c.level).toBe("green");
+    expect(c.reason).toMatch(/^Busiest day 1\.0M of 5M rows read \(20%\)/);
+    expect(c.reason).not.toMatch(/account storage/);
   });
 
   it("is green well inside the limits and says the numbers in one line", async () => {
