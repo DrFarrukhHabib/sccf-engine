@@ -28,8 +28,11 @@ const PENDING_WHERE = `q.answer IS NOT NULL AND q.applied = 0
   AND (q.ruling_id = r.id OR (q.ruling_id IS NULL AND q.asset_id = r.asset_id)) AND q.answered_at > r.created_at`;
 const PENDING_COLS = `(SELECT q.answered_at FROM questions q WHERE ${PENDING_WHERE} ORDER BY q.answered_at DESC LIMIT 1) AS pending_at,
   (SELECT q.answer FROM questions q WHERE ${PENDING_WHERE} ORDER BY q.answered_at DESC LIMIT 1) AS pending_answer`;
-/** Drafts the Scholar may approve in one click: same status as the old system, High confidence, no open question, no answer waiting. */
-const MATCHING = `${OPEN} AND r.confidence = 'High' AND a.old_status = r.status AND ${UNANSWERED} = 0
+/**
+ * Drafts the Scholar may approve in one click: same status and code as the old system, High confidence, not marked
+ * for the Scholar by the engine, no open question, no answer waiting.
+ */
+const MATCHING = `${OPEN} AND r.confidence = 'High' AND a.old_status = r.status AND a.old_code = r.code AND r.send_to_scholar = 0 AND ${UNANSWERED} = 0
   AND NOT EXISTS (SELECT 1 FROM questions q WHERE ${PENDING_WHERE})`;
 const OPEN_QUESTIONS = `SELECT q.id, q.asset_id, a.name AS asset_name, q.question, q.context, q.options_json AS options
   FROM questions q LEFT JOIN assets a ON a.id = q.asset_id WHERE q.answer IS NULL`;

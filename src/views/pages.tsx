@@ -79,7 +79,8 @@ const resultKey = (status?: string | null, code?: string | null) => (status ? `$
 const CONFIDENCE_RANK: Record<string, string> = { High: "1", Medium: "2", Low: "3" };
 
 /** In the one-click "Approve these" set: same status as the old system (the table's rows), High confidence, no open question. */
-const oneClick = (r: Row) => r.confidence === "High" && !(r.open_questions > 0);
+/** Must agree with MATCHING in routes/desk.tsx: what the green button approves. */
+const oneClick = (r: Row) => r.confidence === "High" && !(r.open_questions > 0) && !r.send_to_scholar && r.old_code === r.code;
 
 const DraftTable = ({ rows, approve = false, back = "/desk/queue" }: { rows: Row[]; approve?: boolean; back?: string }) => (
   <table class="sortable">
@@ -182,7 +183,7 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible: _el
           <>
             <form method="post" action="/desk/approve-matching" class="card oneclick">
               <div>
-                <b>{marked.length}</b> of these are marked <span class="tag-ok">✓ In one-click approval</span>: High confidence and no open question.
+                <b>{marked.length}</b> of these are marked <span class="tag-ok">✓ In one-click approval</span>: same status and code as the old system, High confidence, no open question, and not marked by the engine for your own look.
                 {marked.length > 0 && <p class="muted" style="margin:6px 0 0">The button approves: {marked.map((r) => r.ticker).join(", ")}.</p>}
               </div>
               <button class="approve" disabled={marked.length === 0}>Approve the {marked.length} marked {marked.length === 1 ? "draft" : "drafts"}</button>

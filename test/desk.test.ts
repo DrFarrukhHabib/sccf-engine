@@ -206,19 +206,25 @@ describe("desk pages", () => {
     expect(await isPublic(db, "D-match")).toBe(true);
   });
 
-  it("Approve all matching approves only High-confidence matches with no open question", async () => {
+  it("Approve all matching approves only High-confidence matches with the same code, not marked for the Scholar, with no open question", async () => {
     await db.batch([
       db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class, old_status, old_code) VALUES ('SCCF-0903', 'Asked Coin', 'ASK', 'UTIL', 'Halal', 'H1')"),
       db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class, old_status, old_code) VALUES ('SCCF-0904', 'Unsure Coin', 'UNS', 'UTIL', 'Halal', 'H1')"),
+      db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class, old_status, old_code) VALUES ('SCCF-0905', 'Flagged Coin', 'FLG', 'UTIL', 'Halal', 'H1')"),
+      db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class, old_status, old_code) VALUES ('SCCF-0906', 'Recoded Coin', 'RCD', 'UTIL', 'Halal', 'H1')"),
       db.prepare("INSERT OR IGNORE INTO questions (id, asset_id, question) VALUES ('Q-ask', 'SCCF-0903', 'Open point')"),
     ]);
     await draft("D-asked", "SCCF-0903", "Halal", "H1");
     await draft("D-unsure", "SCCF-0904", "Halal", "H1", "Medium");
+    await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, send_to_scholar, created_at) VALUES ('D-flag2', 'SCCF-0905', '1.0', 'Halal', 'H1', 'High', 1, '2026-11-25')").run();
+    await draft("D-recoded", "SCCF-0906", "Halal", "H2");
     await draft("D-match2", "SCCF-0901", "Halal", "H1");
+    const html = await (await desk("/desk/queue")).text();
+    expect(html).toContain("The button approves: MAT.");
     const res = await desk("/desk/approve-matching", form({}));
     expect(res.status).toBe(303);
     expect(await isPublic(db, "D-match2")).toBe(true);
-    for (const id of ["D-change", "D-asked", "D-unsure"]) expect(await isPublic(db, id)).toBe(false);
+    for (const id of ["D-change", "D-asked", "D-unsure", "D-flag2", "D-recoded"]) expect(await isPublic(db, id)).toBe(false);
   });
 
   it("a draft page compares with the old system, shows its open question with an answer box, and links back", async () => {
