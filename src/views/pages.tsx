@@ -599,7 +599,7 @@ export const LibraryPage = ({ rows }: { rows: Row[] }) => {
                   <td class="token" data-sort={String(r.name ?? "").toLowerCase()}><a href={`/desk/rulings/${r.ruling_id}`}>{r.name} ({r.ticker})</a><br /><span class="muted">{r.id}</span></td>
                   <td>{r.class}</td>
                   <td data-sort={resultKey(r.status, r.code)}><Status status={r.status} code={r.code} /></td>
-                  <td>{String(r.approved ?? "").slice(0, 10)}</td>
+                  <td>{String(r.approved ?? "").slice(0, 10)}{r.approved_how === "standing" && <><br /><span class="muted" title="An unchanged re-review, confirmed under your standing approval">confirmed automatically</span></>}</td>
                 </tr>
               ))}
             </tbody>

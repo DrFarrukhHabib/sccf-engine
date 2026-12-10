@@ -137,7 +137,8 @@ export async function reopen(db: D1Database, rulingId: string, note: string, wit
 /**
  * Confirms an unchanged re-review under the Scholar's standing approval.
  * Refuses anything that must reach the Scholar: a changed status or code, an open question,
- * Low confidence, D1, a Scholar item, an unstructured import, or no approved earlier ruling.
+ * Low confidence, D1, a Scholar item, an unstructured import, no approved earlier ruling, or a redraft
+ * that answers the Scholar's own return or reopen note. Called for every re-review draft the AI Analyst submits.
  */
 export async function standingConfirm(db: D1Database, rulingId: string): Promise<void> {
   const r = await getRuling(db, rulingId);
@@ -156,6 +157,12 @@ export async function standingConfirm(db: D1Database, rulingId: string): Promise
     .bind(r.id, r.asset_id)
     .first();
   if (open) throw new Refused("There is an open question for the Scholar");
+  // A redraft that answers the Scholar's own return or reopen note always goes back to him.
+  const instructed = await db.prepare(
+    `SELECT 1 FROM questions WHERE asset_id = ? AND answer IS NOT NULL AND answered_at > ?
+       AND (question LIKE 'Returned by the Scholar%' OR question LIKE 'Reopened by the Scholar%') LIMIT 1`,
+  ).bind(r.asset_id, prev.created_at).first();
+  if (instructed) throw new Refused("This redraft answers your return or reopen note, so you decide it");
 
   const checksOf = async (id: string) =>
     (await db.prepare("SELECT check_id, answer, source_url FROM ruling_checks WHERE ruling_id = ?").bind(id)

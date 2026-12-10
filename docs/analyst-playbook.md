@@ -86,7 +86,7 @@ If the engine answers `422` because the table routes elsewhere (for example FIAT
 
 ## What reaches the Scholar
 
-The engine marks a draft for the Scholar when a judgment row says yes, the outcome has no single code, or no row fits. Re-reviews are confirmed under standing approval only when nothing changed: same status and code, same answers, no open question, confidence not Low, not D1, and an earlier ruling with structured checks. Everything else waits on the desk.
+The engine marks a draft for the Scholar when a judgment row says yes, the outcome has no single code, or no row fits. A re-review is confirmed at once under the Scholar's standing approval when nothing changed: same status and code as the published ruling, the same answers, no open question, confidence not Low, not D1, not marked for the Scholar, an earlier ruling with structured checks, and not a redraft answering his return or reopen note. The `POST /drafts` response then says `"standing": {"confirmed": true}`; otherwise `confirmed` is false with the `reason`, and the draft waits on the desk. Everything else waits on the desk. A re-review links to the published ruling automatically when you give no `supersedes`.
 
 ## Standing decisions of the Shariah Scholar (apply them when answering checks; do not reopen them)
 
