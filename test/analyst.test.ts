@@ -128,6 +128,16 @@ describe("analyst door", () => {
     expect((await post("/analyst/drafts", { ...usdcDraft, cardUrl: "https://drive.google.com/file/d/abc" })).status).toBe(201);
   });
 
+  it("keeps the exact question wording each answer was given to, and the deciding question", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class) VALUES ('SCCF-0212', 'Wording Coin', 'WRD', 'FIAT')").run();
+    const { rulingId } = (await (await post("/analyst/drafts", { ...usdcDraft, assetId: "SCCF-0212" })).json()) as any;
+    const fiat1 = (fixture as any).checks.find((c: any) => c.id === "FIAT-1").question;
+    const row = await db.prepare("SELECT question FROM ruling_checks WHERE ruling_id = ? AND check_id = 'FIAT-1'").bind(rulingId).first<{ question: string }>();
+    expect(row!.question).toBe(fiat1);
+    const r = await db.prepare("SELECT deciding_check, deciding_question FROM rulings WHERE id = ?").bind(rulingId).first<any>();
+    expect(r.deciding_question).toBe((fixture as any).checks.find((c: any) => c.id === r.deciding_check).question);
+  });
+
   it("refuses a draft whose public text leaks", async () => {
     const res = await post("/analyst/drafts", { ...usdcDraft, publicFields: { ...usdcDraft.publicFields, why: "It is H2 under SCCF v2." } });
     expect(res.status).toBe(422);
