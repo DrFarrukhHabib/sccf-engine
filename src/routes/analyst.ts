@@ -4,7 +4,7 @@ import type { Answer, Code, Status } from "../db/types";
 import { fetchListings, type Listing } from "../market/cmc";
 import { buildPublic } from "../public/build";
 import { assertPublicSafe } from "../public/guard";
-import { deriveOutcome } from "../rules/derive";
+import { badSuppliedCode, CODES_BY_STATUS, codeFitsStatus, deriveOutcome } from "../rules/derive";
 import type { Bindings } from "../index";
 import { backfillList } from "../backfill";
 import { weeklyReport } from "../report";
@@ -206,6 +206,8 @@ analyst.post("/drafts", async (c) => {
     ).bind(b.assetId).first<{ id: string }>();
     if (open) b.supersedes = open.id;
   }
+  const codeIssue = badSuppliedCode(b.codes) ?? badSuppliedCode(b.feature?.codes);
+  if (codeIssue) return c.json(fail(codeIssue), 422);
   const catalog = await loadCatalog(db, "1.0");
   // Every draft passes the ZERO gate first ("Is it an asset?"): it can stop the review or send it to WRAP.
   const zeroIds = (catalog.sections.ZERO ?? []).filter((c) => !c.question.startsWith("Otherwise")).map((c) => c.id);
@@ -239,6 +241,9 @@ analyst.post("/drafts", async (c) => {
   }
   if (outcome.route) return c.json(fail(`This table routes to ${outcome.route}: submit the answers for that table`), 422);
   if (!outcome.status || !outcome.code) return c.json(fail("No status or code could be derived: raise a question for the Scholar"), 422);
+  // A supplied code must belong to the derived status: "Halal, R2" or "Halal, R7" is a contradiction.
+  if (!codeFitsStatus(outcome.status, outcome.code))
+    return c.json(fail(`${outcome.decidingCheckId} gives ${outcome.status}, but the code ${outcome.code} belongs to another status: give one of ${CODES_BY_STATUS[outcome.status].join(", ")}`), 422);
 
   // The standard record: every ruling explains what the token is, why it got this ruling, and how to use it.
   for (const [k, label] of [["what", "what it is"], ["why", "why"], ["how", "how to use it"]] as const)

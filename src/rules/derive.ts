@@ -16,6 +16,24 @@ export interface Outcome {
   rewardRulings: { checkId: CheckId; ruling: RewardRuling }[];
 }
 
+/** The codes each status may carry. A code from another status is a contradiction and is refused. */
+export const CODES_BY_STATUS: Record<Status, Code[]> = {
+  Halal: ["H1", "H2"],
+  Doubtful: ["D1", "D2", "D3", "D4", "D5"],
+  Haram: ["R1", "R2", "R3", "R4", "R5", "R7"],
+  "Check the company": ["S1"],
+};
+export const codeFitsStatus = (status: Status, code: string): boolean => (CODES_BY_STATUS[status] ?? []).includes(code as Code);
+const ALL_CODES = new Set<string>(Object.values(CODES_BY_STATUS).flat());
+/** Returns what is wrong with analyst-supplied codes ({checkId: code}), or null. */
+export function badSuppliedCode(codes: unknown): string | null {
+  if (codes === undefined || codes === null) return null;
+  if (typeof codes !== "object" || Array.isArray(codes)) return "codes must be an object: {checkId: code}";
+  for (const [id, c] of Object.entries(codes as Record<string, unknown>))
+    if (typeof c !== "string" || !ALL_CODES.has(c)) return `codes.${id}: "${String(c)}" is not a result code`;
+  return null;
+}
+
 type Result =
   | { kind: "outcome"; status: Status | null; code: Code | null; scholar?: boolean; route?: SectionKey }
   | { kind: "go_on" };
