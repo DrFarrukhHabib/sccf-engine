@@ -43,6 +43,13 @@ nav a.on{background:var(--grad);border-color:transparent;color:#fff}
 main{max-width:1160px;margin:0 auto;padding:16px 24px 56px}
 h1{font-size:22pt;margin:8px 0 16px;font-weight:700}h2{font-size:15pt;margin:0;font-weight:600}h3{font-size:13pt;margin:14px 0 4px;font-weight:600}
 .back{display:inline-flex;align-items:center;gap:6px;margin-bottom:12px;text-decoration:none;font-weight:600;font-size:11pt;padding:6px 14px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--soft)}
+.health{--hc:var(--ok);--hb:var(--ok-bg);background:var(--hb);border:1px solid var(--line);border-left:5px solid var(--hc);border-radius:14px;padding:12px 18px;margin:4px 0 18px}
+.health.h-amber{--hc:var(--doubt);--hb:var(--doubt-bg)}.health.h-red{--hc:var(--haram);--hb:var(--haram-bg)}
+.health-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.health-head form{margin:0 0 0 auto}
+.health .dot{display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--hc);flex:none;margin-right:8px;vertical-align:middle}
+.health-line{margin:6px 0 0}.health-lines{list-style:none;padding:0;margin:8px 0 0}.health-lines li{margin:4px 0}
+.health-lines li.h-green{--hc:var(--ok)}.health-lines li.h-amber{--hc:var(--doubt)}.health-lines li.h-red{--hc:var(--haram)}
+.health details{margin-top:6px;font-size:11pt}.health summary{cursor:pointer;color:var(--muted)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin:4px 0 24px}
 .tile{position:relative;display:block;text-decoration:none;color:var(--ink);background:var(--card);border-radius:16px;padding:18px 20px;border:1px solid var(--line);overflow:hidden;box-shadow:var(--shadow)}
 .tile::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;background:var(--c,var(--grad))}

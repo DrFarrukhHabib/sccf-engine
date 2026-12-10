@@ -697,3 +697,24 @@ describe("question wording kept with each ruling", () => {
     expect(html).toContain("the wording at the time was not recorded");
   });
 });
+
+describe("engine status box on the To do tab", () => {
+  it("asks for a first check, and Check now saves one and shows each problem on its own line", async () => {
+    await db.prepare("DELETE FROM job_runs WHERE job = 'health'").run();
+    let html = await (await desk("/desk/queue")).text();
+    expect(html).toContain("Engine status: Needs a look");
+    expect(html).toContain("No daily check has run yet");
+    const res = await desk("/desk/health/check", { method: "POST" });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("Location")).toBe("/desk/queue");
+    html = await (await desk("/desk/queue")).text();
+    expect(html).toContain("Engine status: Something is wrong");
+    expect(html).toMatch(/<li class="h-red"><span class="dot" aria-hidden="true"><\/span><b>Nightly job:<\/b>/);
+    expect(html).not.toContain("No daily check has run yet");
+  });
+
+  it("Check now refuses a request from another site", async () => {
+    const res = await desk("/desk/health/check", { method: "POST", headers: { Origin: "https://evil.example" } });
+    expect(res.status).toBe(403);
+  });
+});

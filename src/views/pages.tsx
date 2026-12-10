@@ -1,6 +1,7 @@
 import type { PublicCard } from "../public/build";
 import type { Change } from "../review/compare";
 import type { WaveProgress } from "../waves";
+import type { Health } from "../health";
 import type { Catalog } from "../catalog/load";
 import { CODE_BY_ID, CODES, outcomeStatus, SECTIONS, STANDING } from "../rulebook";
 import { Layout, Section, Status } from "./layout";
@@ -147,9 +148,32 @@ const WavePanel = ({ progress, fastLane, asked }: { progress: WaveProgress | nul
   </Section>
 );
 
-export const QueuePage = ({ drafts, returned, questions, approved, eligible: _eligible, progress = null, fastLane = 0, asked = [], analystSeen = null }: {
+const LEVEL_TEXT = { green: "All is well", amber: "Needs a look", red: "Something is wrong" } as const;
+
+/** The engine's own daily self-check, at the top of the To do tab: one line when green, one line per amber or red check otherwise. */
+export const HealthBox = ({ h }: { h: Health }) => {
+  const issues = h.checks.filter((c) => c.level !== "green");
+  return (
+    <div class={`health h-${h.level}`} id="health">
+      <div class="health-head">
+        <span class="dot" aria-hidden="true"></span>
+        <b>Engine status: {LEVEL_TEXT[h.level]}</b>
+        <span class="muted">Checked {dubaiTime(h.checkedAt)} (Dubai)</span>
+        <form method="post" action="/desk/health/check"><button class="ghost">Check now</button></form>
+      </div>
+      {issues.length === 0
+        ? <p class="health-line">The AI Analyst, nightly job, backup, market ranking and returned tokens are all on time.</p>
+        : <ul class="health-lines">{issues.map((c) => <li class={`h-${c.level}`}><span class="dot" aria-hidden="true"></span><b>{c.label}:</b> {c.reason}</li>)}</ul>}
+      <details><summary>All checks</summary>
+        <ul class="health-lines">{h.checks.map((c) => <li class={`h-${c.level}`}><span class="dot" aria-hidden="true"></span><b>{c.label}:</b> {c.reason}</li>)}</ul>
+      </details>
+    </div>
+  );
+};
+
+export const QueuePage = ({ drafts, returned, questions, approved, eligible: _eligible, progress = null, fastLane = 0, asked = [], analystSeen = null, health = null }: {
   drafts: Row[]; returned: Row[]; questions: Row[]; approved: number; eligible: number;
-  progress?: WaveProgress | null; fastLane?: number; asked?: Row[]; analystSeen?: string | null;
+  progress?: WaveProgress | null; fastLane?: number; asked?: Row[]; analystSeen?: string | null; health?: Health | null;
 }) => {
   const waiting = drafts.filter((r) => r.pending_at);
   const ready = drafts.filter((r) => !r.pending_at);
@@ -159,6 +183,7 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible: _el
   const marked = same.filter(oneClick);
   return (
     <Layout title="To do" active="/desk/queue">
+      {health && <HealthBox h={health} />}
       <div class="tiles">
         <a class="tile" href="#questions" style="--c:var(--q)"><b>{questions.length}</b><span>Questions waiting</span></a>
         <a class="tile" href="#changed" style="--c:var(--chg)"><b>{changed.length}</b><span>Drafts changed or new</span></a>
