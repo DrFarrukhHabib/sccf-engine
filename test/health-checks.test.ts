@@ -17,13 +17,25 @@ beforeEach(async () => {
 });
 
 describe("AI Analyst check", () => {
-  const seen = (h: number) => db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('analyst_seen', ?)").bind(hoursAgo(h)).run();
+  const seen = (h: number) => db.batch(["analyst_seen", "analyst_read"].map((k) => db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").bind(k, hoursAgo(h))));
   it("is green within a day, amber after one missed run, red after two", async () => {
     expect((await analystCheck(db, NOW)).level).toBe("red");
     await seen(7); expect((await analystCheck(db, NOW)).level).toBe("green");
     await seen(31); const one = await analystCheck(db, NOW);
     expect(one.level).toBe("amber"); expect(one.reason).toMatch(/one run missed/);
     await seen(55); expect((await analystCheck(db, NOW)).level).toBe("red");
+  });
+
+  it("is amber when the AI Analyst submits work but its reads never reach the engine", async () => {
+    const set = (k: string, h: number) => db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").bind(k, hoursAgo(h)).run();
+    await set("analyst_seen", 6);
+    const never = await analystCheck(db, NOW);
+    expect(never.level).toBe("amber");
+    expect(never.reason).toMatch(/have never reached the engine: it may be working from an old list/);
+    await set("analyst_read", 40);
+    expect((await analystCheck(db, NOW)).reason).toMatch(/last reached the engine 40 hours ago/);
+    await set("analyst_read", 6);
+    expect((await analystCheck(db, NOW)).level).toBe("green");
   });
 });
 
@@ -109,7 +121,7 @@ describe("the whole check", () => {
   });
 
   it("is all green the morning after a good night", async () => {
-    await db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('analyst_seen', ?)").bind(hoursAgo(6)).run();
+    await db.batch(["analyst_seen", "analyst_read"].map((k) => db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").bind(k, new Date(Date.now() - 6 * 3600_000).toISOString())));
     const listings = Array.from({ length: 500 }, (_, i) => ({ id: i + 1, symbol: `T${i}`, name: `T${i}`, cmc_rank: i + 1 }));
     await runDaily({ DB: db, BACKUPS: env.BACKUPS } as any, { listings: async () => listings, writeRegister: async () => {} });
     const quiet = async () => Response.json({ data: { viewer: { accounts: [{ d1AnalyticsAdaptiveGroups: [{ sum: { rowsRead: 40_000, rowsWritten: 900 }, dimensions: { date: "2026-12-09" } }], d1StorageAdaptiveGroups: [] }] } } });
