@@ -40,12 +40,19 @@ export interface HealthEnv { DB: D1Database; BACKUPS?: R2Bucket; CF_ACCOUNT_ID?:
 
 export async function analystCheck(db: D1Database, now: Date): Promise<Check> {
   const base = { id: "analyst", label: "AI Analyst" };
-  const row = await db.prepare("SELECT value FROM meta WHERE key = 'analyst_seen'").first<{ value: string }>();
-  if (!row) return { ...base, level: "red", reason: "Has never checked in." };
-  const h = hoursSince(row.value, now);
-  if (h <= ON_TIME_HOURS) return { ...base, level: "green", reason: `Checked in ${ago(row.value, now)}.` };
-  return { ...base, level: h <= LATE_HOURS ? "amber" : "red",
-    reason: `Last checked in ${ago(row.value, now)} (${dubaiTime(row.value)} Dubai)${h <= LATE_HOURS ? ": one run missed." : ": two or more runs missed."}` };
+  const { results } = await db.prepare("SELECT key, value FROM meta WHERE key IN ('analyst_seen', 'analyst_read')").all<{ key: string; value: string }>();
+  const seen = results.find((r) => r.key === "analyst_seen")?.value;
+  const read = results.find((r) => r.key === "analyst_read")?.value;
+  if (!seen) return { ...base, level: "red", reason: "Has never checked in." };
+  const h = hoursSince(seen, now);
+  if (h > ON_TIME_HOURS)
+    return { ...base, level: h <= LATE_HOURS ? "amber" : "red",
+      reason: `Last checked in ${ago(seen, now)} (${dubaiTime(seen)} Dubai)${h <= LATE_HOURS ? ": one run missed." : ": two or more runs missed."}` };
+  // It is submitting work, but its reads (work list, answers) have not reached the engine: it may be working from an old list.
+  if (!read || hoursSince(read, now) > ON_TIME_HOURS)
+    return { ...base, level: "amber",
+      reason: `Checked in ${ago(seen, now)}, but its reads of the work list and answers ${read ? `last reached the engine ${ago(read, now)}` : "have never reached the engine"}: it may be working from an old list.` };
+  return { ...base, level: "green", reason: `Checked in ${ago(seen, now)}.` };
 }
 
 interface RunRow { id: number; started_at: string; finished_at: string | null; ok: number | null; report: string | null }

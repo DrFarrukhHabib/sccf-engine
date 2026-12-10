@@ -16,7 +16,7 @@ Base URL: `https://sccf-engine.doctorfarrukhhabib.workers.dev/analyst`. In the S
 | `POST /requests/:id/done` | Close a Scholar token request once its token is drafted: `{result}` (one line, e.g. "Registered as SCCF-0170 and drafted"). |
 | `GET /requests` | Open requests from the Scholar (next batch, re-review, card change, new listing). |
 | `POST /drafts` | Submit one review (below). The engine derives the outcome, builds the public card and stores a draft. |
-| `GET /answers` | The Scholar's answers you have not yet acted on: `[{id, asset_id, ruling_id, question, answer, latestRulingId}]`. `latestRulingId` is the token's newest ruling: put it in `supersedes` when you redraft. |
+| `GET /answers` | The Scholar's answers you have not yet acted on: `[{id, asset_id, name, ticker, ruling_id, question, answer, latestRulingId}]`. `name` and `ticker` identify the token. `latestRulingId` is the token's newest ruling: put it in `supersedes` when you redraft. |
 | `POST /questions/:id/applied` | Mark an answer as acted on, once you have done what it says. |
 | `POST /questions` | A question for the Scholar: `{assetId, question, about, facts, notFound, options}`. See "Asking the Scholar". |
 | `POST /events` | Log a `First`, `Re-review`, `Trigger`, `Migration` or `Note` event. |

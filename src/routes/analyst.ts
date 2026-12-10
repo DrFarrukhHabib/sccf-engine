@@ -34,6 +34,13 @@ analyst.use("*", async (c, next) => {
   const given = c.req.header("Authorization")?.replace(/^Bearer /, "") ?? "";
   if (!c.env.ANALYST_KEY || !(await sameKey(given, c.env.ANALYST_KEY))) return c.json(fail("Unauthorized"), 401);
   await next();
+  // Nothing the analyst reads may be served from a stored copy: its work list changes after every approval.
+  c.header("Cache-Control", "no-store");
+  // Every accepted call is a check-in. Reads are recorded separately, so the self-check can tell when the AI Analyst
+  // is submitting work but its reads of the work list never reach the engine.
+  if (c.res.status < 400) {
+    try { await seen(c.env.DB, c.req.method === "GET"); } catch { /* the check-in never blocks the answer */ }
+  }
 });
 
 /** A refused draft is logged on its token, so the weekly report shows what the analyst got wrong. */
@@ -61,9 +68,14 @@ analyst.get("/catalog", async (c) => {
   return c.json({ version: catalog.version, sections });
 });
 
-/** Records when the AI Analyst last checked in, so the desk can show it. */
-const seen = (db: D1Database) =>
-  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('analyst_seen', ?)").bind(new Date().toISOString()).run();
+/** Records when the AI Analyst last checked in (any call), and when it last read from the engine (a GET). One query. */
+const seen = (db: D1Database, read: boolean) => {
+  const at = new Date().toISOString();
+  return db.batch([
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('analyst_seen', ?)").bind(at),
+    ...(read ? [db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('analyst_read', ?)").bind(at)] : []),
+  ]);
+};
 
 /**
  * Tokens the Scholar returned or reopened that still have no newer draft. They stay on this list until a new
@@ -78,7 +90,6 @@ export const REDRAFTS_SQL = `SELECT q.id AS questionId, q.asset_id AS assetId, a
 
 analyst.get("/queue", async (c) => {
   const db = c.env.DB;
-  await seen(db);
   const redrafts = await db.prepare(REDRAFTS_SQL).all();
   // Order: the Scholar's token requests, the fast lane, then the frozen wave by rank (registered tokens first, then new ones).
   const requests = await db.prepare("SELECT id, text, at FROM requests WHERE type = 'scholar-token' AND status = 'open' ORDER BY at").all();
@@ -416,11 +427,11 @@ analyst.post("/assets", async (c) => {
 
 /** The Scholar's answers that the analyst has not yet acted on. */
 analyst.get("/answers", async (c) => {
-  await seen(c.env.DB);
+  // The token's name and ticker come with each answer, so the analyst can redraft it without another lookup.
   const { results } = await c.env.DB.prepare(
-    `SELECT q.id, q.asset_id, q.ruling_id, q.question, q.context, q.answer, q.answered_at,
+    `SELECT q.id, q.asset_id, a.name, a.ticker, q.ruling_id, q.question, q.context, q.answer, q.answered_at,
        (SELECT r.id FROM rulings r WHERE r.asset_id = q.asset_id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latestRulingId
-     FROM questions q WHERE q.answer IS NOT NULL AND q.applied = 0 ORDER BY q.answered_at`,
+     FROM questions q LEFT JOIN assets a ON a.id = q.asset_id WHERE q.answer IS NOT NULL AND q.applied = 0 ORDER BY q.answered_at`,
   ).all();
   return c.json(results);
 });

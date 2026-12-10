@@ -480,3 +480,32 @@ describe("returned and reopened tokens are first in the AI Analyst's work list",
     expect(Date.parse(row!.value)).toBeGreaterThan(Date.now() - 60_000);
   });
 });
+
+describe("AI Analyst check-in and answers", () => {
+  const meta = async () => Object.fromEntries((await db.prepare("SELECT key, value FROM meta").all<{ key: string; value: string }>()).results.map((r) => [r.key, r.value]));
+
+  it("every accepted call is a check-in; only reads set the read time; a refused key records nothing", async () => {
+    await db.prepare("DELETE FROM meta").run();
+    await app.request("/analyst/queue", { headers: { Authorization: "Bearer wrong" } }, env);
+    expect(await meta()).toEqual({});
+    const res = await rawPost("/analyst/events", { assetId: "nope", type: "Note", detail: "x" });
+    expect(res.status).toBeGreaterThanOrEqual(400); // a refused write is not a check-in either
+    expect(await meta()).toEqual({});
+    await rawPost("/analyst/assets", { name: "Checkin Coin", ticker: "CHK", class: "UTIL" });
+    const afterPost = await meta();
+    expect(Object.keys(afterPost)).toEqual(["analyst_seen"]);
+    const q = await call("/analyst/queue");
+    expect(q.headers.get("Cache-Control")).toBe("no-store");
+    expect(Object.keys(await meta()).sort()).toEqual(["analyst_read", "analyst_seen"]);
+  });
+
+  it("answers carry the token's name and ticker", async () => {
+    await db.batch([
+      db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class) VALUES ('SCCF-0993', 'LEO Token', 'LEO', 'EXCH')"),
+      db.prepare(`INSERT INTO questions (id, asset_id, question, answer, answered_at, applied)
+        VALUES ('Q-NAME', 'SCCF-0993', 'Returned by the Scholar: redraft this token following the answer.', 'Explain the burn.', '2026-12-09T09:00:00Z', 0)`),
+    ]);
+    const answers = (await (await call("/analyst/answers")).json()) as any[];
+    expect(answers.find((a) => a.id === "Q-NAME")).toMatchObject({ asset_id: "SCCF-0993", name: "LEO Token", ticker: "LEO" });
+  });
+});
