@@ -1,15 +1,15 @@
 /**
- * The AI Analyst runs as a Claude scheduled task, weekdays at 02:13 Dubai time (UTC+4, no daylight saving),
- * which is 22:13 UTC from Sunday to Thursday. The engine cannot read the task, so the time is kept here;
+ * The AI Analyst runs as a Claude scheduled task every day at 02:00 Dubai time (UTC+4, no daylight saving),
+ * which is 22:00 UTC the evening before (set by the Scholar on 10 December 2026). The engine cannot read the task, so the time is kept here;
  * change it if the Scholar changes the task's schedule.
  */
-export const ANALYST_SCHEDULE_TEXT = "weekdays at 02:13 Dubai time";
+export const ANALYST_SCHEDULE_TEXT = "every day at 02:00 Dubai time";
 
 /** The next run after `now`, in UTC. */
 export function nextAnalystRun(now: Date = new Date()): Date {
   for (let d = 0; d < 8; d++) {
-    const t = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + d, 22, 13));
-    if (t > now && t.getUTCDay() <= 4) return t;
+    const t = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + d, 22, 0));
+    if (t > now) return t;
   }
   throw new Error("unreachable");
 }
