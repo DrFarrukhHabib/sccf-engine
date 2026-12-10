@@ -17,7 +17,7 @@ const SIGNED = `
          ROW_NUMBER() OVER (PARTITION BY r.asset_id ORDER BY s.at DESC) AS rn
   FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved', 'standing')
   WHERE s.at <= ?1
-    AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')`;
+    AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return' AND e.at <= ?1)`;
 const DRAFTS = `
   SELECT r.id, r.asset_id, r.status, r.prepared_at, r.created_at, NULL AS signed_at,
          ROW_NUMBER() OVER (PARTITION BY r.asset_id ORDER BY r.created_at DESC) AS rn
@@ -91,6 +91,8 @@ async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary
     nets.set(n.asset_id, [...(nets.get(n.asset_id) ?? []), n]);
   const signed = new Map(signedRows.map((r) => [r.asset_id, r]));
   const items = new Map<string, Item>([...signed].map(([k, r]) => [k, present(r, nets)]));
+  // On a past date, the next review date held then is not recorded; today's would mislead.
+  if (opts.asOf) for (const item of items.values()) item.nextReview = null;
   if (opts.preliminary && !opts.asOf) {
     const drafts = db.prepare(`SELECT ${COLS} FROM (${DRAFTS}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id
       WHERE x.rn = 1 ${only("x.asset_id", "?1")} ORDER BY x.asset_id`);

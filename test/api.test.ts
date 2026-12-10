@@ -189,4 +189,14 @@ describe("public API v1", () => {
     const exp = (await (await get("/v1/export.json")).json()) as any;
     expect(exp.bookmark < justNow).toBe(true);
   });
+  it("on a past date, a ruling later withdrawn is shown for the days it was in force", async () => {
+    await db.prepare("INSERT INTO assets (id, name, ticker, class, next_review) VALUES ('A-7', 'History Coin', 'HST', 'UTIL', '2027-05-01')").run();
+    await ruling("H-7", "A-7", "Halal", "H1", "2026-11-01T09:00:00Z", "2026-11-01T12:00:00Z");
+    await db.prepare("INSERT INTO events (asset_id, ruling_id, type, at, detail) VALUES ('A-7', 'H-7', 'Return', '2026-11-10T08:00:00Z', 'Withdrawn: check')").run();
+    const then = await get("/v1/assets/A-7/on/2026-11-05");
+    expect(then.status).toBe(200);
+    expect(((await then.json()) as any).ruling).toMatchObject({ rulingId: "H-7", status: "Halal", nextReview: null });
+    expect((await get("/v1/assets/A-7/on/2026-11-15")).status).toBe(404);
+    expect((await get("/v1/assets/A-7")).status).toBe(404);
+  });
 });
