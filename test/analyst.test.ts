@@ -119,6 +119,15 @@ describe("analyst door", () => {
     expect((await post("/analyst/drafts", { ...usdcDraft, assetId: "SCCF-0211", networks: [{ network: "", address: "x" }] })).status).toBe(422);
   });
 
+  it("accepts only an https address as the ruling report link", async () => {
+    for (const cardUrl of ["javascript:alert(document.domain)", "data:text/html,<script>x</script>", "http://example.org/report"]) {
+      const res = await post("/analyst/drafts", { ...usdcDraft, cardUrl });
+      expect(res.status).toBe(422);
+      expect(((await res.json()) as any).error).toMatch(/cardUrl/);
+    }
+    expect((await post("/analyst/drafts", { ...usdcDraft, cardUrl: "https://drive.google.com/file/d/abc" })).status).toBe(201);
+  });
+
   it("refuses a draft whose public text leaks", async () => {
     const res = await post("/analyst/drafts", { ...usdcDraft, publicFields: { ...usdcDraft.publicFields, why: "It is H2 under SCCF v2." } });
     expect(res.status).toBe(422);

@@ -50,6 +50,20 @@ beforeAll(async () => {
   ]);
 });
 
+describe("links on the ruling page", () => {
+  it("never makes a script link clickable", async () => {
+    await db.batch([
+      db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, card_url, created_at) VALUES ('LINK-2', 'SCCF-0104', '1.0', 'Halal', 'H2', 'javascript:alert(document.domain)', '2026-11-19')"),
+      db.prepare("INSERT INTO ruling_checks (ruling_id, check_id, answer, source_url) VALUES ('LINK-2', 'FIAT-1', 'no', 'javascript:alert(1)')"),
+      db.prepare("INSERT INTO ruling_checks (ruling_id, check_id, answer, source_url) VALUES ('LINK-2', 'FIAT-2', 'no', 'https://www.circle.com/transparency')"),
+    ]);
+    const html = await (await desk("/desk/rulings/LINK-2")).text();
+    expect(html).not.toMatch(/href="javascript:/i);
+    expect(html).not.toContain("Ruling report");
+    expect(html).toContain('href="https://www.circle.com/transparency"');
+  });
+});
+
 describe("Cloudflare Access", () => {
   it("no Access token gives 403", async () => {
     expect((await desk("/desk/queue", { jwt: null })).status).toBe(403);

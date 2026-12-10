@@ -248,6 +248,9 @@ analyst.post("/drafts", async (c) => {
   // The standard record: every ruling explains what the token is, why it got this ruling, and how to use it.
   for (const [k, label] of [["what", "what it is"], ["why", "why"], ["how", "how to use it"]] as const)
     if (!b.publicFields?.[k]?.trim()) return c.json(fail(`publicFields.${k} (${label}) is required`), 422);
+  // The ruling report link is shown on the Scholar's Desk: only a plain web address, never a script link.
+  if (b.cardUrl !== undefined && b.cardUrl !== null && (typeof b.cardUrl !== "string" || !/^https:\/\/[^\s"'<>]+$/i.test(b.cardUrl.trim())))
+    return c.json(fail("cardUrl must be a web address starting with https://"), 422);
   for (const n of b.networks ?? [])
     if (!n?.network?.trim() || !n?.address?.trim()) return c.json(fail("Each network needs a network name and an address"), 422);
 
@@ -282,7 +285,7 @@ analyst.post("/drafts", async (c) => {
          checks_structured, send_to_scholar, card_url, prepared_at, supersedes, created_at, briefing)
        VALUES (?, ?, '1.0', ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
     ).bind(id, b.assetId, outcome.status, outcome.code, b.section, b.confidence, reviewType, outcome.decidingCheckId,
-      outcome.sendToScholar ? 1 : 0, b.cardUrl ?? null, now, b.supersedes ?? null, now,
+      outcome.sendToScholar ? 1 : 0, b.cardUrl?.trim() || null, now, b.supersedes ?? null, now,
       JSON.stringify({ project: b.briefing!.project!.trim(), token: b.briefing!.token!.trim(),
         findings: b.briefing!.findings!.filter((f) => typeof f === "string" && f.trim()).map((f) => f.trim()),
         uncertain: (b.briefing!.uncertain ?? []).filter((f) => typeof f === "string" && f.trim()).map((f) => f.trim()),
