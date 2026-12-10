@@ -168,11 +168,25 @@ describe("public API v1", () => {
 
   it("a withdrawal shows in the changes, with the earlier approval back in force", async () => {
     await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('A-5', 'Withdrawn Coin', 'WDC', 'UTIL')").run();
-    await ruling("W-1", "A-5", "Halal", "H1", "2026-12-01T09:00:00Z", "2026-12-01T12:00:00Z");
-    await ruling("W-2", "A-5", "Doubtful", "D2", "2026-12-12T09:00:00Z", "2026-12-12T12:00:00Z");
-    await db.prepare("INSERT INTO events (asset_id, ruling_id, type, at, detail) VALUES ('A-5', 'W-2', 'Return', '2026-12-20T08:00:00Z', 'Withdrawn: check')").run();
-    const later = (await (await get("/v1/changes?since=2026-12-15")).json()) as any;
-    expect(later.changes.map((c: any) => [c.assetId, c.change, c.ruling?.status, c.changedAt])).toEqual([["A-5", "withdrawn", "Halal", "2026-12-20T08:00:00Z"]]);
-    expect(later.until >= "2026-12-20T08:00:00Z").toBe(true);
+    await ruling("W-1", "A-5", "Halal", "H1", "2026-11-01T09:00:00Z", "2026-11-01T12:00:00Z");
+    await ruling("W-2", "A-5", "Doubtful", "D2", "2026-11-05T09:00:00Z", "2026-11-05T12:00:00Z");
+    await db.prepare("INSERT INTO events (asset_id, ruling_id, type, at, detail) VALUES ('A-5', 'W-2', 'Return', '2026-11-08T08:00:00Z', 'Withdrawn: check')").run();
+    const later = (await (await get("/v1/changes?since=2026-11-06")).json()) as any;
+    expect(later.changes.filter((c: any) => c.assetId === "A-5").map((c: any) => [c.change, c.ruling?.status, c.changedAt]))
+      .toEqual([["withdrawn", "Halal", "2026-11-08T08:00:00Z"]]);
+  });
+
+  it("the bookmark is never later than a change that may not be saved yet, so the next sync still sends it", async () => {
+    await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('A-6', 'Fresh Coin', 'FRS', 'UTIL')").run();
+    const justNow = new Date(Date.now() - 5_000).toISOString();
+    await ruling("F-6", "A-6", "Halal", "H1", justNow, justNow);
+    const body = (await (await get("/v1/changes?since=2026-11-01")).json()) as any;
+    expect(body.changes.map((c: any) => c.assetId)).not.toContain("A-6");
+    expect(body.until < justNow).toBe(true);
+    // A bookmark already ahead of the lag is kept, never moved back.
+    const ahead = new Date(Date.now() + 3_600_000).toISOString();
+    expect(((await (await get(`/v1/changes?since=${ahead.slice(0, 19)}Z`)).json()) as any).until).toBe(`${ahead.slice(0, 19)}Z`);
+    const exp = (await (await get("/v1/export.json")).json()) as any;
+    expect(exp.bookmark < justNow).toBe(true);
   });
 });

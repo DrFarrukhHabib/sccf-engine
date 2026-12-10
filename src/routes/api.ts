@@ -181,27 +181,33 @@ api.get("/lookup", async (c) => {
 });
 
 /**
- * What changed since a moment: each token whose published ruling was approved or withdrawn after `since`,
- * with the record now in force (null when none). Keep `until` and send it as `since` next time.
+ * A write is stamped a moment before it is saved, so a change stamped just before a request may not be visible to
+ * it yet. Bookmarks therefore stop this far in the past: a change may be sent twice, but never skipped.
+ */
+export const BOOKMARK_LAG_MS = 60_000;
+const bookmarkNow = () => new Date(Date.now() - BOOKMARK_LAG_MS).toISOString();
+
+/**
+ * What changed since a moment: each token whose published ruling was approved or withdrawn after `since` and up to
+ * `until`, with the record now in force (null when none). Keep `until` and send it as `since` next time.
  */
 api.get("/changes", async (c) => {
   const db = c.env.DB;
   const raw = c.req.query("since");
   if (!raw || !MOMENT.test(raw)) return c.json({ error: "since must be YYYY-MM-DD or a UTC timestamp like 2026-12-01T00:00:00Z", poweredBy: POWERED_BY }, 400);
   const since = DATE.test(raw) ? `${raw}T00:00:00Z` : raw;
+  // Taken before the query, and never earlier than `since`, so the window only moves forward.
+  const lagged = bookmarkNow();
+  const until = lagged > since ? lagged : since;
   const { results } = await db.prepare(
     `SELECT r.asset_id, s.at, 'approved' AS change FROM signatures s JOIN rulings r ON r.id = s.ruling_id
-       WHERE s.role IN ('approved','standing') AND s.at > ?1
+       WHERE s.role IN ('approved','standing') AND s.at > ?1 AND s.at <= ?2
      UNION ALL
      SELECT e.asset_id, e.at, 'withdrawn' AS change FROM events e
-       WHERE e.type = 'Return' AND e.at > ?1
+       WHERE e.type = 'Return' AND e.at > ?1 AND e.at <= ?2
          AND EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = e.ruling_id AND s.role IN ('approved','standing'))
      ORDER BY 2`,
-  ).bind(since).all<{ asset_id: string; at: string; change: "approved" | "withdrawn" }>();
-  // The bookmark: now, or the newest change returned if that is later, so nothing is skipped or repeated.
-  const now = new Date().toISOString();
-  const newest = results.length ? results[results.length - 1].at : "";
-  const until = newest > now ? newest : now;
+  ).bind(since, until).all<{ asset_id: string; at: string; change: "approved" | "withdrawn" }>();
   const latest = new Map<string, { at: string; change: "approved" | "withdrawn" }>();
   for (const r of results) latest.set(r.asset_id, { at: r.at, change: r.change });
   const records = new Map((await currentRulings(db, { preliminary: false, assetIds: [...latest.keys()] })).map((r) => [r.assetId, r]));
@@ -211,23 +217,25 @@ api.get("/changes", async (c) => {
 });
 
 async function exportData(db: D1Database) {
+  // The bookmark for the first /changes call: taken before reading, and lagged, so nothing is skipped.
+  const bookmark = bookmarkNow();
   const rulings = await currentRulings(db, { preliminary: false });
-  return { rulings, fingerprint: await sha256(JSON.stringify(rulings)), generatedAt: new Date().toISOString() };
+  return { rulings, fingerprint: await sha256(JSON.stringify(rulings)), generatedAt: new Date().toISOString(), bookmark };
 }
 
 api.get("/export.json", async (c) => {
-  const { rulings, fingerprint, generatedAt } = await exportData(c.env.DB);
-  return c.json({ poweredBy: POWERED_BY, version: "1", generatedAt, count: rulings.length, fingerprint, rulings });
+  const { rulings, fingerprint, generatedAt, bookmark } = await exportData(c.env.DB);
+  return c.json({ poweredBy: POWERED_BY, version: "1", generatedAt, bookmark, count: rulings.length, fingerprint, rulings });
 });
 
 api.get("/export.csv", async (c) => {
-  const { rulings, fingerprint, generatedAt } = await exportData(c.env.DB);
+  const { rulings, fingerprint, generatedAt, bookmark } = await exportData(c.env.DB);
   const lines = [
     "asset_id,name,ticker,status,usage_line,approved_at,last_reviewed,powered_by",
     ...rulings.map((r) => [r.assetId, r.name, r.ticker, r.status, r.usageLine, r.approvedAt, r.lastReviewed, POWERED_BY].map(csvCell).join(",")),
   ];
   return c.body(lines.join("\n") + "\n", 200, {
     "Content-Type": "text/csv; charset=utf-8",
-    "X-Powered-By": POWERED_BY, "X-SCCF-Version": "1", "X-SCCF-Date": generatedAt, "X-SCCF-Fingerprint": fingerprint,
+    "X-Powered-By": POWERED_BY, "X-SCCF-Version": "1", "X-SCCF-Date": generatedAt, "X-SCCF-Bookmark": bookmark, "X-SCCF-Fingerprint": fingerprint,
   });
 });
