@@ -25,6 +25,17 @@ export async function recordSnapshot(db: D1Database, listings: Listing[], at = n
   return (await fastLane(db)).map((t) => t.symbol);
 }
 
+/** Nightly rankings kept. The fast lane needs the last 7 (FAST_LANE_NIGHTS); waves keep their own copy of their list. */
+export const SNAPSHOT_NIGHTS = 14;
+
+/** Deletes every ranking older than the newest SNAPSHOT_NIGHTS. Returns the number of rows deleted. */
+export async function pruneSnapshots(db: D1Database, keep = SNAPSHOT_NIGHTS): Promise<number> {
+  const r = await db.prepare(
+    "DELETE FROM market_snapshots WHERE taken_at NOT IN (SELECT DISTINCT taken_at FROM market_snapshots ORDER BY taken_at DESC LIMIT ?)",
+  ).bind(keep).run();
+  return r.meta.changes ?? 0;
+}
+
 /** Writes the current approved ruling of every asset through `write`. Returns the row count. */
 export async function syncRegister(db: D1Database, write: (rows: unknown[][]) => Promise<void>): Promise<number> {
   const { results } = await db.prepare(
@@ -49,10 +60,12 @@ async function tableNames(db: D1Database): Promise<string[]> {
   return results.map((r) => r.name);
 }
 
-/** Every engine table, every row. */
+/** Every engine table, every row. One batched call, so the export uses two of the 50 queries a free-plan run may make. */
 export async function exportAll(db: D1Database): Promise<Dump> {
+  const names = await tableNames(db);
+  const results = await db.batch<Record<string, unknown>>(names.map((t) => db.prepare(`SELECT * FROM "${t}"`)));
   const tables: Dump["tables"] = {};
-  for (const t of await tableNames(db)) tables[t] = (await db.prepare(`SELECT * FROM "${t}"`).all<Record<string, unknown>>()).results;
+  names.forEach((t, i) => { tables[t] = results[i].results; });
   return { version: "1", exportedAt: now(), tables };
 }
 
@@ -81,24 +94,51 @@ export interface JobEnv {
 }
 export interface JobDeps { listings?: () => Promise<Listing[]>; writeRegister?: (rows: unknown[][]) => Promise<void> }
 
-/** The daily cron. Each step runs on its own; a failure is reported and the backup still runs. */
-export async function runDaily(env: JobEnv, deps: JobDeps = {}) {
-  const report = { due: 0, fastLane: 0, registerRows: 0, backupKey: "", errors: [] as string[] };
+/** Runs kept in job_runs. */
+export const RUNS_KEPT = 90;
+
+export interface DailyReport {
+  runId: number | null; due: number; fastLane: number; registerRows: number; prunedSnapshots: number;
+  backupKey: string; backupBytes: number; errors: string[];
+}
+
+/**
+ * The daily cron. Each step, the backup included, runs on its own: a failure is reported and the next step still runs.
+ * The run is recorded in job_runs when it starts and again when it ends, so a run that never finishes stays visible.
+ */
+export async function runDaily(env: JobEnv, deps: JobDeps = {}): Promise<DailyReport> {
+  const report: DailyReport = { runId: null, due: 0, fastLane: 0, registerRows: 0, prunedSnapshots: 0, backupKey: "", backupBytes: 0, errors: [] };
   const step = async (name: string, fn: () => Promise<void>) => {
     try { await fn(); } catch (e) { report.errors.push(`${name}: ${(e as Error).message}`); }
   };
+  await step("run record", async () => {
+    const row = await env.DB.prepare("INSERT INTO job_runs (job, started_at) VALUES ('daily', ?) RETURNING id").bind(now()).first<{ id: number }>();
+    report.runId = row?.id ?? null;
+  });
   await step("re-reviews", async () => { report.due = (await dueReReviews(env.DB)).length; });
   const listings = deps.listings ?? (env.CMC_API_KEY ? () => fetchListings(env.CMC_API_KEY!, 500) : undefined);
   if (listings) await step("listings", async () => { report.fastLane = (await recordSnapshot(env.DB, await listings())).length; });
+  else report.errors.push("listings: no CoinMarketCap key is configured");
+  await step("prune rankings", async () => { report.prunedSnapshots = await pruneSnapshots(env.DB); });
   const write = deps.writeRegister ??
     (env.GOOGLE_SA_JSON && env.REGISTER_SHEET_ID ? sheetWriter(env.GOOGLE_SA_JSON, env.REGISTER_SHEET_ID, env.REGISTER_TAB ?? "Engine sync") : undefined);
   if (write) await step("register", async () => { report.registerRows = await syncRegister(env.DB, write); });
-  if (!env.BACKUPS) {
-    report.errors.push("backup: no BACKUPS bucket is bound");
-    return report;
-  }
-  const dump = await exportAll(env.DB);
-  report.backupKey = `exports/${dump.exportedAt.slice(0, 10)}/${dump.exportedAt}.json`;
-  await env.BACKUPS.put(report.backupKey, JSON.stringify(dump), { httpMetadata: { contentType: "application/json" } });
+  await step("backup", async () => {
+    if (!env.BACKUPS) throw new Error("no BACKUPS bucket is bound");
+    const dump = await exportAll(env.DB);
+    const body = JSON.stringify(dump);
+    const key = `exports/${dump.exportedAt.slice(0, 10)}/${dump.exportedAt}.json`;
+    const saved = await env.BACKUPS.put(key, body, { httpMetadata: { contentType: "application/json" } });
+    report.backupKey = key;
+    report.backupBytes = saved?.size ?? body.length;
+  });
+  await step("run record", async () => {
+    if (report.runId === null) return;
+    await env.DB.batch([
+      env.DB.prepare("UPDATE job_runs SET finished_at = ?, ok = ?, report = ? WHERE id = ?")
+        .bind(now(), report.errors.length ? 0 : 1, JSON.stringify(report), report.runId),
+      env.DB.prepare("DELETE FROM job_runs WHERE job = 'daily' AND id NOT IN (SELECT id FROM job_runs WHERE job = 'daily' ORDER BY id DESC LIMIT ?)").bind(RUNS_KEPT),
+    ]);
+  });
   return report;
 }

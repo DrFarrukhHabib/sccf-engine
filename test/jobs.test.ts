@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
-import { dueReReviews, exportAll, recordSnapshot, restoreExport, runDaily, syncRegister } from "../src/jobs/daily";
+import { dueReReviews, exportAll, pruneSnapshots, recordSnapshot, restoreExport, RUNS_KEPT, runDaily, SNAPSHOT_NIGHTS, syncRegister } from "../src/jobs/daily";
 
 const db = env.DB;
 const listings = [
@@ -89,4 +89,55 @@ it("runs without a backup bucket and says so", async () => {
   const report = await runDaily({ DB: db } as any, { listings: async () => [], writeRegister: async () => {} });
   expect(report.backupKey).toBe("");
   expect(report.errors).toContain("backup: no BACKUPS bucket is bound");
+});
+
+describe("daily job record and housekeeping (code review item 11)", () => {
+  it("records each run in job_runs with its report, and marks a run with errors as not ok", async () => {
+    const good = await runDaily({ DB: db, BACKUPS: env.BACKUPS } as any, { listings: async () => listings, writeRegister: async () => {} });
+    expect(good.errors).toEqual([]);
+    const row = await db.prepare("SELECT job, started_at, finished_at, ok, report FROM job_runs WHERE id = ?").bind(good.runId).first<any>();
+    expect(row).toMatchObject({ job: "daily", ok: 1 });
+    expect(row.finished_at >= row.started_at).toBe(true);
+    expect(JSON.parse(row.report)).toMatchObject({ backupKey: good.backupKey, errors: [] });
+    expect(good.backupBytes).toBeGreaterThan(0);
+
+    const bad = await runDaily({ DB: db } as any, { listings: async () => listings, writeRegister: async () => {} });
+    const badRow = await db.prepare("SELECT ok, report FROM job_runs WHERE id = ?").bind(bad.runId).first<any>();
+    expect(badRow.ok).toBe(0);
+    expect(JSON.parse(badRow.report).errors).toEqual(["backup: no BACKUPS bucket is bound"]);
+  });
+
+  it("a backup that fails is reported and the run is still finished", async () => {
+    const broken = { put: async () => { throw new Error("R2 unavailable"); } } as unknown as R2Bucket;
+    const report = await runDaily({ DB: db, BACKUPS: broken } as any, { listings: async () => listings, writeRegister: async () => {} });
+    expect(report.errors).toEqual(["backup: R2 unavailable"]);
+    expect(report.backupKey).toBe("");
+    const row = await db.prepare("SELECT finished_at, ok FROM job_runs WHERE id = ?").bind(report.runId).first<any>();
+    expect(row.ok).toBe(0);
+    expect(row.finished_at).not.toBeNull();
+  });
+
+  it("says when no CoinMarketCap key is configured instead of skipping the ranking silently", async () => {
+    const report = await runDaily({ DB: db, BACKUPS: env.BACKUPS } as any, { writeRegister: async () => {} });
+    expect(report.errors).toContain("listings: no CoinMarketCap key is configured");
+  });
+
+  it("keeps only the newest 14 nightly rankings", async () => {
+    for (let d = 1; d <= 20; d++)
+      await recordSnapshot(db, listings, `2026-10-${String(d).padStart(2, "0")}T03:17:00Z`);
+    const before = (await db.prepare("SELECT DISTINCT taken_at FROM market_snapshots ORDER BY taken_at DESC").all<{ taken_at: string }>()).results;
+    expect(before.length).toBeGreaterThan(SNAPSHOT_NIGHTS);
+    const deleted = await pruneSnapshots(db);
+    const after = (await db.prepare("SELECT DISTINCT taken_at FROM market_snapshots ORDER BY taken_at DESC").all<{ taken_at: string }>()).results;
+    expect(after).toEqual(before.slice(0, SNAPSHOT_NIGHTS));
+    expect(deleted).toBe((before.length - SNAPSHOT_NIGHTS) * listings.length);
+  });
+
+  it("keeps only the newest 90 run records", async () => {
+    await db.batch(Array.from({ length: 100 }, (_, i) =>
+      db.prepare("INSERT INTO job_runs (job, started_at, finished_at, ok) VALUES ('daily', ?, ?, 1)").bind(`2026-01-01T00:00:${i}`, `2026-01-01T00:01:${i}`)));
+    await runDaily({ DB: db, BACKUPS: env.BACKUPS } as any, { listings: async () => listings, writeRegister: async () => {} });
+    const n = await db.prepare("SELECT COUNT(*) AS n FROM job_runs WHERE job = 'daily'").first<{ n: number }>();
+    expect(n?.n).toBe(RUNS_KEPT);
+  });
 });

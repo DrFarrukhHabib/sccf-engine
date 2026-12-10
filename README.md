@@ -3,7 +3,7 @@
 ## Live
 
 - Engine: https://sccf-engine.doctorfarrukhhabib.workers.dev (health check: `/health`)
-- Cloudflare: Worker `sccf-engine`, D1 database `sccf`, R2 bucket `sccf-backups`, daily job at 03:17 UTC.
+- Cloudflare: Worker `sccf-engine`, D1 database `sccf`, R2 bucket `sccf-backups`, daily job at 03:17 UTC (re-reviews, ranking, Asset Register sync, backup; every run is recorded in `job_runs`, newest 90 kept; rankings older than the newest 14 nights are deleted).
 - Deploys: every merge to `main` deploys automatically (deploy command `npm run deploy:cf`).
 
 Setup status (see `docs/switch-over.md`): database, catalog, backups, the CoinMarketCap key, Cloudflare Access for the desk, and the migration from the Review Desk (21 November 2026: 165 assets, 85 approved rulings, 9 drafts) are done. Still to do: the analyst key, a restore test, and the pilot.
