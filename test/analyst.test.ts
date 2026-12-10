@@ -415,3 +415,36 @@ it("refuses a re-review that supersedes another asset's ruling", async () => {
   expect(res.status).toBe(422);
   expect(((await res.json()) as any).error).toMatch(/supersedes/);
 });
+
+describe("returned and reopened tokens are first in the AI Analyst's work list", () => {
+  it("GET /queue lists each returned token under redrafts, with the note and the ruling to supersede, until a new draft arrives", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class) VALUES ('SCCF-0990', 'Redraft Coin', 'RDC', 'EXCH')").run();
+    await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, deciding_check, created_at)
+      VALUES ('RD-1', 'SCCF-0990', '1.0', 'Doubtful', 'D5', 'Medium', 'Re-review', 'EXCH-OUT', '2026-12-08T10:00:00Z')`).run();
+    await db.prepare(`INSERT INTO questions (id, asset_id, ruling_id, question, answer, answered_at, applied)
+      VALUES ('Q-RD1', 'SCCF-0990', 'RD-1', 'Returned by the Scholar: redraft this token following the answer.', 'Halal (H2)', '2026-12-08T12:00:00Z', 0)`).run();
+    const q = (await (await call("/analyst/queue")).json()) as any;
+    expect(q.redrafts).toEqual([expect.objectContaining({ questionId: "Q-RD1", assetId: "SCCF-0990", supersedes: "RD-1", note: "Halal (H2)" })]);
+    await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, deciding_check, created_at, supersedes)
+      VALUES ('RD-2', 'SCCF-0990', '1.0', 'Halal', 'H2', 'Medium', 'Re-review', 'EXCH-5', '2026-12-10T10:00:00Z', 'RD-1')`).run();
+    const after = (await (await call("/analyst/queue")).json()) as any;
+    expect(after.redrafts.map((r: any) => r.assetId)).not.toContain("SCCF-0990");
+  });
+
+  it("marking the answer applied without a new draft does not drop the token from redrafts", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class) VALUES ('SCCF-0991', 'Sticky Coin', 'STK', 'EXCH')").run();
+    await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, deciding_check, created_at)
+      VALUES ('RD-3', 'SCCF-0991', '1.0', 'Doubtful', 'D1', 'Low', 'First', 'EXCH-4', '2026-12-08T10:00:00Z')`).run();
+    await db.prepare("INSERT INTO events (asset_id, ruling_id, type, at, detail) VALUES ('SCCF-0991', 'RD-3', 'Return', '2026-12-09T09:00:00Z', 'Doubtful, explain the games.')").run();
+    await db.prepare(`INSERT INTO questions (id, asset_id, ruling_id, question, answer, answered_at, applied)
+      VALUES ('Q-RD3', 'SCCF-0991', 'RD-3', 'Returned by the Scholar: redraft this token following the answer.', 'Doubtful, explain the games.', '2026-12-09T09:00:00Z', 1)`).run();
+    const q = (await (await call("/analyst/queue")).json()) as any;
+    expect(q.redrafts.map((r: any) => r.assetId)).toContain("SCCF-0991");
+  });
+
+  it("each call to the work list or the answers records when the AI Analyst last checked in", async () => {
+    await call("/analyst/answers");
+    const row = await db.prepare("SELECT value FROM meta WHERE key = 'analyst_seen'").first<{ value: string }>();
+    expect(Date.parse(row!.value)).toBeGreaterThan(Date.now() - 60_000);
+  });
+});

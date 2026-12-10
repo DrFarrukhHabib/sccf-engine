@@ -541,3 +541,78 @@ describe("the Rulebook and code tooltips", () => {
     expect(html).toMatch(/<tr data-status="(Halal|Doubtful|Haram)"/);
   });
 });
+
+describe("returned drafts show when they were returned and when the AI Analyst last checked in", () => {
+  it("the Returned section shows the date returned, the analyst's last check-in and its next run", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class) VALUES ('SCCF-0992', 'Late Coin', 'LTE', 'EXCH')").run();
+    await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, deciding_check, created_at)
+      VALUES ('LT-1', 'SCCF-0992', '1.0', 'Doubtful', 'D1', 'Low', 'First', 'EXCH-4', '2026-12-08T10:00:00Z')`).run();
+    expect((await desk("/desk/rulings/LT-1/return", form({ note: "Explain the games." }))).status).toBe(303);
+    await db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('analyst_seen', '2026-12-09T22:15:00.000Z')").run();
+    const html = await (await desk("/desk/queue")).text();
+    const ret = html.slice(html.indexOf("Returned, waiting for a new draft"));
+    expect(ret).toContain("Late Coin (LTE)");
+    expect(ret).toMatch(/Returned<\/th>/);
+    expect(ret).toContain("AI Analyst last checked in");
+    expect(ret).toContain("Thu 10 Dec, 02:15");
+    expect(ret).toContain("Next run");
+  });
+});
+
+describe("section 3 shows which drafts one click approves", () => {
+  it("rows that 'Approve these' will approve are marked; others are not", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class, old_status, old_code) VALUES ('SCCF-0993', 'Marked Coin', 'MKD', 'NATIVE', 'Halal', 'H1')").run();
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class, old_status, old_code) VALUES ('SCCF-0994', 'Plain Coin', 'PLN', 'NATIVE', 'Halal', 'H1')").run();
+    await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, deciding_check, created_at)
+      VALUES ('MK-1', 'SCCF-0993', '1.0', 'Halal', 'H1', 'High', 'First', 'NATIVE-5', '2026-12-09')`).run();
+    await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, deciding_check, created_at)
+      VALUES ('MK-2', 'SCCF-0994', '1.0', 'Halal', 'H1', 'Medium', 'First', 'NATIVE-5', '2026-12-09')`).run();
+    const html = await (await desk("/desk/queue")).text();
+    const sec = html.slice(html.indexOf("Drafts that match the old system"));
+    expect(sec).toMatch(/<tr[^>]*data-eligible="1"[^>]*>(?:(?!<\/tr>)[\s\S])*Marked Coin \(MKD\)/);
+    expect(sec).not.toMatch(/<tr[^>]*data-eligible="1"[^>]*>(?:(?!<\/tr>)[\s\S])*Plain Coin \(PLN\)/);
+    expect(sec).toContain("In one-click approval");
+    expect(sec).toMatch(/Approve the \d+ marked/);
+  });
+});
+
+describe("the desk keeps your place", () => {
+  it("row Approve buttons come back to their own section, and the engine accepts a section in the return address", async () => {
+    const html = await (await desk("/desk/queue")).text();
+    expect(html).toContain('name="back" value="/desk/queue#matching"');
+    await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, deciding_check, created_at)
+      VALUES ('NV-1', 'SCCF-0994', '1.0', 'Halal', 'H1', 'High', 'First', 'NATIVE-5', '2026-12-10')`).run();
+    const res = await desk("/desk/rulings/NV-1/approve", form({ back: "/desk/queue#matching" }));
+    expect(res.headers.get("Location")).toBe("/desk/queue#matching");
+  });
+
+  it("the page script remembers the scroll position and each table's sort order", async () => {
+    const html = await (await desk("/desk/queue")).text();
+    expect(html).toContain("desk-pos:");
+    expect(html).toContain("desk-sort:");
+  });
+});
+
+describe("the Approved page has search and pages", () => {
+  it("shows a search box for name or ticker and a pager of 100 tokens per page", async () => {
+    const html = await (await desk("/desk/library")).text();
+    expect(html).toContain('id="lib-search"');
+    expect(html).toMatch(/placeholder="Search by name or ticker/);
+    expect(html).toContain('data-page-size="100"');
+    expect(html).toContain('id="lib-pager"');
+  });
+});
+
+describe("the Rulebook is easy to read at a glance", () => {
+  beforeAll(async () => { await importCatalog(db, catalogFixture as any); });
+
+  it("the four steps are joined by arrows, and each table is drawn as a ladder of questions with coloured outcomes", async () => {
+    const html = await (await desk("/desk/rulebook")).text();
+    expect((html.match(/class="step-arrow"/g) ?? []).length).toBe(3);
+    expect(html).toContain('class="ladder"');
+    expect(html).toMatch(/class="rung"/);
+    expect(html).toMatch(/class="yes-out Haram"/);
+    expect(html).toContain('class="mini"');
+    expect(html).toContain('class="jump"');
+  });
+});

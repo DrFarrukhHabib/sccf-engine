@@ -55,11 +55,12 @@ export function createDesk(opts: DeskOptions = {}) {
        FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${OPEN} ORDER BY r.send_to_scholar DESC, r.created_at`,
     ).all<Record<string, any>>();
     const returned = await db.prepare(
-      `SELECT r.id, a.name, a.ticker, e.detail FROM rulings r JOIN assets a ON a.id = r.asset_id
+      `SELECT r.id, a.name, a.ticker, e.detail, e.at AS returned_at FROM rulings r JOIN assets a ON a.id = r.asset_id
        JOIN events e ON e.ruling_id = r.id AND e.type = 'Return'
        WHERE NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = r.id) ORDER BY e.at`,
     ).all();
     const questions = await db.prepare(`${OPEN_QUESTIONS} ORDER BY q.created_at`).all();
+    const seenRow = await db.prepare("SELECT value FROM meta WHERE key = 'analyst_seen'").first<{ value: string }>();
     const eligible = await db.prepare(`SELECT COUNT(*) AS n FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${MATCHING}`).first<{ n: number }>();
     const approved = await db.prepare(
       `SELECT COUNT(DISTINCT r.asset_id) AS n FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved','standing')
@@ -69,14 +70,15 @@ export function createDesk(opts: DeskOptions = {}) {
     const lane = (await fastLane(db, 50)).length;
     const asked = await db.prepare("SELECT id, text, at FROM requests WHERE type = 'scholar-token' AND status = 'open' ORDER BY at").all();
     return c.html(<QueuePage drafts={drafts.results} returned={returned.results} questions={questions.results}
-      approved={approved?.n ?? 0} eligible={eligible?.n ?? 0} progress={progress} fastLane={lane} asked={asked.results} />);
+      approved={approved?.n ?? 0} eligible={eligible?.n ?? 0} progress={progress} fastLane={lane} asked={asked.results}
+      analystSeen={seenRow?.value ?? null} />);
   });
 
   desk.post("/approve-matching", async (c) => {
     const db = c.env.DB;
     const { results } = await db.prepare(`SELECT r.id FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${MATCHING}`).all<{ id: string }>();
     for (const { id } of results) await approve(db, id, c.get("scholar"));
-    return c.redirect("/desk/queue", 303);
+    return c.redirect("/desk/queue#matching", 303);
   });
 
   const load = async (db: D1Database, id: string) =>
@@ -134,7 +136,7 @@ export function createDesk(opts: DeskOptions = {}) {
       if (e instanceof Refused) return c.text((e as Error).message, 422);
       throw e;
     }
-    const to = typeof form.back === "string" && /^\/desk\/[\w\-\/]*$/.test(form.back) ? form.back : back;
+    const to = typeof form.back === "string" && /^\/desk\/[\w\-\/]*(#[\w-]+)?$/.test(form.back) ? form.back : back;
     return c.redirect(to, 303);
   };
   desk.post("/rulings/:id/approve", act((db, id, _f, by) => approve(db, id, by)));
