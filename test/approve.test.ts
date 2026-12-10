@@ -4,6 +4,8 @@ import { approve, isPublic, returnWithNote, standingConfirm, withdraw } from "..
 
 const db = env.DB;
 let n = 0;
+/** The token the helper drafts for; the standing-approval tests use a token with no return notes. */
+let ASSET = "SCCF-0104";
 
 beforeAll(async () => {
   await db.batch([
@@ -18,9 +20,9 @@ async function ruling(over: Partial<{ status: string; code: string; confidence: 
   await db
     .prepare(
       `INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, supersedes, send_to_scholar, checks_structured, created_at)
-       VALUES (?, 'SCCF-0104', '1.0', ?, ?, ?, ?, ?, ?, ?, '2026-11-19')`,
+       VALUES (?, ?, '1.0', ?, ?, ?, ?, ?, ?, ?, '2026-11-19')`,
     )
-    .bind(id, r.status, r.code, r.confidence, r.supersedes ? "Re-review" : "First", r.supersedes, r.send, r.structured)
+    .bind(id, ASSET, r.status, r.code, r.confidence, r.supersedes ? "Re-review" : "First", r.supersedes, r.send, r.structured)
     .run();
   return id;
 }
@@ -94,6 +96,11 @@ describe("next review and withdrawal", () => {
 });
 
 describe("standingConfirm", () => {
+  beforeAll(async () => {
+    ASSET = "SCCF-0105";
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class) VALUES ('SCCF-0105', 'Standing Coin', 'STC', 'FIAT')").run();
+  });
+
   it("confirms an unchanged re-review under standing approval", async () => {
     const prev = await approvedEarlier();
     const id = await ruling({ supersedes: prev });

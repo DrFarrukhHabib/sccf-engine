@@ -199,7 +199,7 @@ export function createDesk(opts: DeskOptions = {}) {
 
   desk.get("/library", async (c) => {
     const { results } = await c.env.DB.prepare(
-      `SELECT a.id, a.name, a.ticker, a.class, r.id AS ruling_id, r.status, r.code, s.at AS approved
+      `SELECT a.id, a.name, a.ticker, a.class, r.id AS ruling_id, r.status, r.code, s.at AS approved, s.role AS approved_how
        FROM assets a JOIN rulings r ON r.asset_id = a.id JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved','standing')
        WHERE NOT EXISTS (SELECT 1 FROM rulings n JOIN signatures ns ON ns.ruling_id = n.id AND ns.role IN ('approved','standing')
                          WHERE n.asset_id = a.id AND ns.at > s.at)

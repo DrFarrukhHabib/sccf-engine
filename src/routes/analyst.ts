@@ -4,6 +4,7 @@ import type { Answer, Code, Status } from "../db/types";
 import { fetchListings, type Listing } from "../market/cmc";
 import { buildPublic } from "../public/build";
 import { assertPublicSafe } from "../public/guard";
+import { Refused, standingConfirm } from "../review/approve";
 import { badSuppliedCode, CODES_BY_STATUS, codeFitsStatus, deriveOutcome } from "../rules/derive";
 import type { Bindings } from "../index";
 import { backfillList } from "../backfill";
@@ -225,6 +226,15 @@ analyst.post("/drafts", async (c) => {
     ).bind(b.assetId).first<{ id: string }>();
     if (open) b.supersedes = open.id;
   }
+  // With no open draft, a re-review replaces the token's published ruling: link it, so the two can be compared.
+  if (!b.supersedes) {
+    const published = await db.prepare(
+      `SELECT r.id FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved', 'standing')
+       WHERE r.asset_id = ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')
+       ORDER BY s.at DESC LIMIT 1`,
+    ).bind(b.assetId).first<{ id: string }>();
+    if (published) b.supersedes = published.id;
+  }
   const codeIssue = badSuppliedCode(b.codes) ?? badSuppliedCode(b.feature?.codes);
   if (codeIssue) return c.json(fail(codeIssue), 422);
   const catalog = await loadCatalog(db, "1.0");
@@ -328,7 +338,14 @@ analyst.post("/drafts", async (c) => {
         .bind(b.assetId, id, n.network.trim(), n.address.trim(), now)),
   ]);
 
-  return c.json({ rulingId: id, ...outcome }, 201);
+  // An unchanged re-review is confirmed under the Scholar's standing approval (his decision of 10 December 2026);
+  // anything else stays on the desk, and the reason is returned.
+  let standing: { confirmed: boolean; reason?: string } | undefined;
+  if (reviewType === "Re-review") {
+    try { await standingConfirm(db, id); standing = { confirmed: true }; }
+    catch (e) { if (e instanceof Refused) standing = { confirmed: false, reason: e.message }; else throw e; }
+  }
+  return c.json({ rulingId: id, ...outcome, ...(standing ? { standing } : {}) }, 201);
 });
 
 /** Checks that a token and ruling named in a request exist and belong together; returns what is wrong, or null. */
