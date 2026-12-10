@@ -14,4 +14,5 @@ binding = "BACKUPS"
 bucket_name = "sccf-backups"
 
 [triggers]
-crons = ["17 3 * * *"]
+# 03:17 UTC nightly job; 04:47 UTC daily self-check (src/health.ts). Keep in step with DAILY_CRON and HEALTH_CRON in src/index.ts.
+crons = ["17 3 * * *", "47 4 * * *"]

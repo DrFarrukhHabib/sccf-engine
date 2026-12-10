@@ -3,6 +3,7 @@ import { analyst } from "./routes/analyst";
 import { createDesk } from "./routes/desk";
 import { api } from "./routes/api";
 import { runDaily } from "./jobs/daily";
+import { runHealth, saveHealth } from "./health";
 
 export type Bindings = {
   DB: D1Database;
@@ -19,6 +20,9 @@ export type Bindings = {
   REGISTER_SHEET_ID?: string;
   REGISTER_TAB?: string;
 };
+/** Cron schedules (UTC), as in wrangler.toml: the nightly job at 07:17 Dubai, the self-check at 08:47 Dubai. */
+export const DAILY_CRON = "17 3 * * *";
+export const HEALTH_CRON = "47 4 * * *";
 export const app = new Hono<{ Bindings: Bindings }>();
 app.get("/health", (c) => c.json({ ok: true }));
 app.route("/analyst", analyst);
@@ -26,7 +30,11 @@ app.route("/desk", createDesk());
 app.route("/v1", api);
 export default {
   fetch: app.fetch,
-  async scheduled(_event: ScheduledController, env: Bindings, ctx: ExecutionContext) {
+  async scheduled(event: ScheduledController, env: Bindings, ctx: ExecutionContext) {
+    if (event.cron === HEALTH_CRON) {
+      ctx.waitUntil(runHealth(env).then(async (h) => { await saveHealth(env.DB, h); console.log(JSON.stringify({ job: "health", level: h.level })); }));
+      return;
+    }
     ctx.waitUntil(runDaily(env).then((r) => console.log(JSON.stringify({ job: "daily", ...r }))));
   },
 } satisfies ExportedHandler<Bindings>;
