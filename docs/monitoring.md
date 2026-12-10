@@ -40,3 +40,15 @@ read-only token. Never paste the token into a chat or a file; it goes only into 
 
 If the line says "Could not read daily reads and writes from Cloudflare", the token's permission or the account ID
 is wrong; create a new token as in step 2 and replace the secret.
+
+## Email alert
+
+Cloudflare's free plan can send email only from a domain on Cloudflare, and the engine has none (Scholar's choice of
+10 December 2026: use a Claude scheduled task instead). The public page `GET /health/status` gives the latest
+check's overall level, the level of the check before it, and each check's name and level: no reasons, since those
+can name tokens and internal errors (the desk shows them). The daily check turns red there when it has not run for
+50 hours, so the alert also covers the engine's own schedule stopping.
+
+The Claude scheduled task "Najm Screener – status alert" reads this page every day at 09:13 Dubai (26 minutes after
+the check) and emails the Scholar through his Gmail when the level is red, or, once, when it returns from red. It
+never changes anything in the engine.

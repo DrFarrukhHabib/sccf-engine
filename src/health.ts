@@ -142,13 +142,34 @@ export async function latestHealth(db: D1Database): Promise<Health | null> {
 }
 
 /**
- * What the desk shows: the saved result, turned amber (with a line saying so) when the daily check itself is late,
- * because a stale green would hide that the checker stopped.
+ * What the desk and the public status page show: the saved result, with a line about the daily check itself when it
+ * is late (amber after 26 hours, red after 50), because a stale green would hide that the checker stopped.
  */
 export function asShown(h: Health | null, now = new Date()): Health {
-  const self = (reason: string): Check => ({ id: "checker", label: "Daily check", level: "amber", reason });
-  if (!h) return { level: "amber", checkedAt: now.toISOString(), checks: [self("No daily check has run yet. Use “Check now”.")] };
-  if (hoursSince(h.checkedAt, now) <= ON_TIME_HOURS) return h;
-  const checks = [self(`Last ran ${ago(h.checkedAt, now)}; the results below may be out of date.`), ...h.checks];
+  const self = (level: Level, reason: string): Check => ({ id: "checker", label: "Daily check", level, reason });
+  if (!h) return { level: "amber", checkedAt: now.toISOString(), checks: [self("amber", "No daily check has run yet. Use “Check now”.")] };
+  const h0 = hoursSince(h.checkedAt, now);
+  if (h0 <= ON_TIME_HOURS) return h;
+  const checks = [self(h0 > LATE_HOURS ? "red" : "amber", `Last ran ${ago(h.checkedAt, now)}; the results below may be out of date.`), ...h.checks];
   return { ...h, level: worst(checks.map((c) => c.level)), checks };
+}
+
+/** The two newest saved results (newest first). One query. */
+export async function recentHealth(db: D1Database): Promise<Health[]> {
+  const { results } = await db.prepare("SELECT report FROM job_runs WHERE job = 'health' ORDER BY id DESC LIMIT 2").all<{ report: string }>();
+  return results.flatMap((r) => { try { return [JSON.parse(r.report) as Health]; } catch { return []; } });
+}
+
+/**
+ * The public status page (GET /health/status), read by the alert task. Only levels and check names: the reasons can
+ * name tokens and internal errors, so they stay on the desk.
+ */
+export function publicStatus(recent: Health[], now = new Date()) {
+  const shown = asShown(recent[0] ?? null, now);
+  return {
+    level: shown.level,
+    checkedAt: recent[0]?.checkedAt ?? null,
+    previousLevel: recent[1]?.level ?? null,
+    checks: shown.checks.map((c) => ({ check: c.label, level: c.level })),
+  };
 }
