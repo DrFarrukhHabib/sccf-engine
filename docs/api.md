@@ -131,14 +131,14 @@ GET /v1/changes?since=2026-12-01T00:00:00Z
   }
 ```
 - `ruling` is the record now in force: after a withdrawal it is the earlier approved ruling, or `null` if the token now has none (show "Not yet rated").
-- Keep `until` and send it as `since` next time.
+- Keep `until` and send it as `since` next time. `until` stops a minute in the past, so a change made in the last minute arrives with the next sync. A change may occasionally arrive twice (replacing the record again is harmless); none is ever skipped.
 
 ### `/export.json` and `/export.csv`
-Every current approved ruling in one file, with `generatedAt` and a SHA-256 `fingerprint` of the `rulings` array (CSV: headers `X-SCCF-Date`, `X-SCCF-Fingerprint`). Use the fingerprint to confirm you hold an exact copy.
+Every current approved ruling in one file, with `generatedAt`, a `bookmark` for your first `/changes` call, and a SHA-256 `fingerprint` of the `rulings` array (CSV: headers `X-SCCF-Date`, `X-SCCF-Bookmark`, `X-SCCF-Fingerprint`). Use the fingerprint to confirm you hold an exact copy.
 
 ## 4. How to stay in sync (recommended)
 
-1. **First load:** `GET /v1/export.json`. Store every record by `assetId`. Save `generatedAt` as your bookmark.
+1. **First load:** `GET /v1/export.json`. Store every record by `assetId`. Save `bookmark` as your bookmark.
 2. **Once a day:** `GET /v1/changes?since=<bookmark>`. For each change, replace your stored record for that `assetId` with `ruling` (or mark the token "Not yet rated" when `ruling` is `null`). Save `until` as the new bookmark.
 3. **When a user asks about a token you don't hold:** `GET /v1/lookup?…` once, then cache the answer until your next daily sync.
 
