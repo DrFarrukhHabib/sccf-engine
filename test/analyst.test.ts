@@ -316,6 +316,17 @@ describe("analyst door", () => {
     const body = (await (await call("/analyst/queue")).json()) as any;
     expect(body.reReviews.map((a: any) => a.id)).toEqual(["SCCF-0300"]);
   });
+
+  it("leaves out a due re-review whose draft is already waiting on the desk", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class, next_review) VALUES ('SCCF-0302', 'Drafted', 'DRF', 'UTIL', date('now', '+5 days'))").run();
+    await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES ('RR-0302', 'SCCF-0302', '1.0', 'Halal', 'H1', '2026-12-09T00:00:00Z')").run();
+    let ids = ((await (await call("/analyst/queue")).json()) as any).reReviews.map((a: any) => a.id);
+    expect(ids).not.toContain("SCCF-0302");
+    // once the draft is returned, the token is due again
+    await db.prepare("INSERT INTO events (asset_id, ruling_id, type, at, detail) VALUES ('SCCF-0302', 'RR-0302', 'Return', '2026-12-09T01:00:00Z', 'fix')").run();
+    ids = ((await (await call("/analyst/queue")).json()) as any).reReviews.map((a: any) => a.id);
+    expect(ids).toContain("SCCF-0302");
+  });
   it("registers a new asset from the market list with the next SCCF id", async () => {
     const res = await post("/analyst/assets", { cmcId: "52", name: "XRP", ticker: "XRP", class: "NATIVE", coingeckoId: "ripple" });
     expect(res.status).toBe(201);
