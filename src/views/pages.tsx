@@ -4,6 +4,7 @@ import type { WaveProgress } from "../waves";
 import type { Catalog } from "../catalog/load";
 import { CODE_BY_ID, CODES, outcomeStatus, SECTIONS, STANDING } from "../rulebook";
 import { Layout, Section, Status } from "./layout";
+import { ANALYST_SCHEDULE_TEXT, dubaiTime, nextAnalystRun } from "../schedule";
 
 type Row = Record<string, any>;
 
@@ -74,22 +75,26 @@ const STATUS_RANK: Record<string, number> = { Halal: 1, Doubtful: 2, Haram: 3, "
 const resultKey = (status?: string | null, code?: string | null) => (status ? `${STATUS_RANK[status] ?? 8}-${code ?? ""}` : "9-");
 const CONFIDENCE_RANK: Record<string, string> = { High: "1", Medium: "2", Low: "3" };
 
-const DraftTable = ({ rows, approve = false }: { rows: Row[]; approve?: boolean }) => (
+/** In the one-click "Approve these" set: same status as the old system (the table's rows), High confidence, no open question. */
+const oneClick = (r: Row) => r.confidence === "High" && !(r.open_questions > 0);
+
+const DraftTable = ({ rows, approve = false, back = "/desk/queue" }: { rows: Row[]; approve?: boolean; back?: string }) => (
   <table class="sortable">
     <thead><tr><th data-sortable>Token</th><th data-sortable>New result</th><th data-sortable>Old system</th><th data-sortable>Compared</th><th data-sortable>Confidence</th><th></th></tr></thead>
     <tbody>
       {rows.map((r) => (
-        <tr>
+        <tr {...(approve && oneClick(r) ? { "data-eligible": "1", class: "elig" } : {})}>
           <td class="token" data-sort={String(r.name ?? "").toLowerCase()}><a href={`/desk/rulings/${r.id}`}>{r.name} ({r.ticker})</a><br /><span class="muted">{r.review_type === "Re-review" ? "Re-review" : "First review"}</span></td>
           <td data-sort={resultKey(r.status, r.code)}><Status status={r.status} code={r.code} /></td>
           <td data-sort={resultKey(r.old_status, r.old_code)}><Status status={r.old_status} code={r.old_code} /></td>
-          <td><Comparison r={r} />{r.open_questions > 0 && <><br /><span class="flag">Question waiting</span></>}</td>
+          <td><Comparison r={r} />{r.open_questions > 0 && <><br /><span class="flag">Question waiting</span></>}
+            {approve && oneClick(r) && <><br /><span class="tag-ok" title="Approved when you press the green button above">✓ In one-click approval</span></>}</td>
           <td data-sort={CONFIDENCE_RANK[r.confidence] ?? "9"}>{r.confidence}</td>
           <td class="acts">
             <a class="btn" href={`/desk/rulings/${r.id}`}>Open</a>
             {approve && (
               <form method="post" action={`/desk/rulings/${r.id}/approve`} class="inline">
-                <input type="hidden" name="back" value="/desk/queue" />
+                <input type="hidden" name="back" value={back} />
                 <button class="approve" disabled={r.open_questions > 0} title={r.open_questions > 0 ? "Answer the waiting question first" : "Approve this draft"}>Approve</button>
               </form>
             )}
@@ -138,14 +143,16 @@ const WavePanel = ({ progress, fastLane, asked }: { progress: WaveProgress | nul
   </Section>
 );
 
-export const QueuePage = ({ drafts, returned, questions, approved, eligible, progress = null, fastLane = 0, asked = [] }: {
+export const QueuePage = ({ drafts, returned, questions, approved, eligible: _eligible, progress = null, fastLane = 0, asked = [], analystSeen = null }: {
   drafts: Row[]; returned: Row[]; questions: Row[]; approved: number; eligible: number;
-  progress?: WaveProgress | null; fastLane?: number; asked?: Row[];
+  progress?: WaveProgress | null; fastLane?: number; asked?: Row[]; analystSeen?: string | null;
 }) => {
   const waiting = drafts.filter((r) => r.pending_at);
   const ready = drafts.filter((r) => !r.pending_at);
   const changed = ready.filter((r) => r.old_status !== r.status);
-  const same = ready.filter((r) => r.old_status === r.status);
+  // The one-click set first, so what the green button approves sits together at the top.
+  const same = ready.filter((r) => r.old_status === r.status).sort((a, b) => Number(oneClick(b)) - Number(oneClick(a)));
+  const marked = same.filter(oneClick);
   return (
     <Layout title="To do" active="/desk/queue">
       <div class="tiles">
@@ -164,17 +171,20 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible, pro
 
       <Section id="changed" cls="s-chg" num="2" title="Drafts that changed, or are new" count={changed.length}
         hint="Open each one, then approve it or return it with a note.">
-        {changed.length === 0 ? <p class="empty">Nothing here.</p> : <DraftTable rows={changed} />}
+        {changed.length === 0 ? <p class="empty">Nothing here.</p> : <DraftTable rows={changed} back="/desk/queue#changed" />}
       </Section>
 
       <Section id="matching" cls="s-ok" num="3" title="Drafts that match the old system" count={same.length}>
         {same.length === 0 ? <p class="empty">Nothing here.</p> : (
           <>
-            <form method="post" action="/desk/approve-matching" class="card" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:0">
-              <span><b>{eligible}</b> of these have High confidence and no open question.</span>
-              <button class="approve" disabled={eligible === 0}>Approve these ({eligible})</button>
+            <form method="post" action="/desk/approve-matching" class="card oneclick">
+              <div>
+                <b>{marked.length}</b> of these are marked <span class="tag-ok">✓ In one-click approval</span>: High confidence and no open question.
+                {marked.length > 0 && <p class="muted" style="margin:6px 0 0">The button approves: {marked.map((r) => r.ticker).join(", ")}.</p>}
+              </div>
+              <button class="approve" disabled={marked.length === 0}>Approve the {marked.length} marked {marked.length === 1 ? "draft" : "drafts"}</button>
             </form>
-            <DraftTable rows={same} approve />
+            <DraftTable rows={same} approve back="/desk/queue#matching" />
           </>
         )}
       </Section>
@@ -196,11 +206,25 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible, pro
         </Section>
       )}
 
-      <Section cls="s-ret" title="Returned, waiting for a new draft" count={returned.length}>
+      <Section id="returned" cls="s-ret" title="Returned, waiting for a new draft" count={returned.length}>
+        <p class="hint">
+          The AI Analyst runs {ANALYST_SCHEDULE_TEXT} and redrafts these first. Next run: <b>{dubaiTime(nextAnalystRun())}</b> (Dubai time).
+          {" "}AI Analyst last checked in: <b>{analystSeen ? dubaiTime(analystSeen) : "not yet recorded"}</b>.
+        </p>
         {returned.length === 0 ? <p class="empty">Nothing here.</p> : (
           <table>
-            <thead><tr><th>Token</th><th>Your note</th></tr></thead>
-            <tbody>{returned.map((r) => <tr><td class="token">{r.name} ({r.ticker})<br /><span class="muted">{r.id}</span></td><td>{r.detail}</td></tr>)}</tbody>
+            <thead><tr><th>Token</th><th>Your note</th><th>Returned</th></tr></thead>
+            <tbody>{returned.map((r) => {
+              const missed = analystSeen && r.returned_at && analystSeen > r.returned_at;
+              return (
+                <tr>
+                  <td class="token"><a href={`/desk/rulings/${r.id}`}>{r.name} ({r.ticker})</a></td>
+                  <td>{r.detail}</td>
+                  <td>{r.returned_at ? dubaiTime(r.returned_at) : ""}
+                    {missed && <><br /><span class="flag" title="The AI Analyst has checked in since you returned it, but no new draft has arrived yet">Not redrafted on the last run</span></>}</td>
+                </tr>
+              );
+            })}</tbody>
           </table>
         )}
       </Section>
@@ -424,24 +448,46 @@ const StatusDonut = ({ total, parts }: { total: number; parts: { label: string; 
   );
 };
 
-/** Plain-language reference: steps, codes, each table's questions (from the live catalog), standing decisions. */
+/** Families of tables, so the Rulebook reads as a map rather than one long list. */
+const FAMILIES: { name: string; keys: string[] }[] = [
+  { name: "First, for every token", keys: ["ZERO", "ALL"] },
+  { name: "Money-like tokens", keys: ["FIAT", "REWARD", "CRYPTO", "GOLD"] },
+  { name: "Chains and staking", keys: ["NATIVE", "WRAP", "LST"] },
+  { name: "Platforms", keys: ["EXCH", "RWA", "LAUNCH", "DM", "INDEX"] },
+  { name: "Tokens you use", keys: ["UTIL", "GAME", "FAN", "SOCIAL", "NFT", "MEME", "AIR"] },
+  { name: "Special structures", keys: ["DEBT", "INS", "STOCK"] },
+];
+
+/** Plain-language reference: steps, codes, each table drawn as a ladder of questions (from the live catalog), standing decisions. */
 export const RulebookPage = ({ catalog }: { catalog: Catalog }) => {
-  const order = Object.keys(SECTIONS).filter((k) => (catalog.sections[k] ?? []).length > 0);
+  const has = (k: string) => (catalog.sections[k] ?? []).length > 0;
+  const listed = new Set(FAMILIES.flatMap((f) => f.keys));
+  const families = [...FAMILIES, { name: "Other tables", keys: Object.keys(SECTIONS).filter((k) => !listed.has(k)) }]
+    .map((f) => ({ ...f, keys: f.keys.filter(has) })).filter((f) => f.keys.length > 0);
   const codeText = (text: string | null | undefined) => {
     const parts = String(text ?? "").split(/\b([HDRS][1-7])\b/);
     return parts.map((p, i) => (i % 2 === 1 && CODE_BY_ID[p]
       ? <a class="code" style="margin-left:0" href={`#code-${p}`} data-tip={`${p}: ${CODE_BY_ID[p].name}`}>{p}</a> : p));
   };
+  const tone = (ifYes: string | null | undefined) => (outcomeStatus(ifYes ?? "") ?? "route").split(" ")[0];
+  const steps: [string, string][] = [
+    ["Is it an asset?", "The property (māl) test. No right or use: Haram, R7."],
+    ["What type is it?", "By what it gives its holder: one of the tables below."],
+    ["Core Shariah test", "The type's questions, in order. The first yes decides."],
+    ["Rewards and use", "Rewards and airdrops are judged apart from the token."],
+  ];
   return (
     <Layout title="Rulebook" active="/desk/rulebook">
       <p class="muted" style="margin-top:-6px">The SCCF criteria as the engine applies them today (Check Catalog v{catalog.version}). Each table's questions are asked in order; the first "yes" decides.</p>
 
       <Section cls="s-main" title="The four steps">
         <div class="steps">
-          <div class="step"><b>Is it an asset?</b><span>The property (māl) test. No right or use: Haram, R7.</span></div>
-          <div class="step"><b>What type is it?</b><span>By what it gives its holder: one of the tables below.</span></div>
-          <div class="step"><b>Core Shariah test</b><span>The type's questions, in order. The first yes decides.</span></div>
-          <div class="step"><b>Rewards and use</b><span>Rewards and airdrops are judged apart from the token.</span></div>
+          {steps.map(([t, d], i) => (
+            <>
+              {i > 0 && <div class="step-arrow" aria-hidden="true">➜</div>}
+              <div class="step"><b>{t}</b><span>{d}</span></div>
+            </>
+          ))}
         </div>
       </Section>
 
@@ -457,20 +503,57 @@ export const RulebookPage = ({ catalog }: { catalog: Catalog }) => {
         </div>
       </Section>
 
-      <Section cls="s-chg" title="The tables" hint="Open a table to see its questions in order, with what a yes leads to and what happens when a fact cannot be found.">
-        {order.map((k) => (
-          <details class="type" id={`table-${k}`} open={k === "ZERO"}>
-            <summary>{SECTIONS[k].name} <small>{k} · {SECTIONS[k].what}</small></summary>
-            <ol>
-              {catalog.sections[k].map((ch) => (
-                <li>
-                  <b>{ch.id}</b> {ch.question}{ch.judgment && <span class="judge">Scholar decides</span>}<br />
-                  {ch.ifYes && <span class={`outcome ${(outcomeStatus(ch.ifYes) ?? "").split(" ")[0]}`}>{ch.question.startsWith("Otherwise") ? "" : "If yes: "}{codeText(ch.ifYes)}</span>}
-                  {ch.ifNotFound && <span class="nf">If not found: {codeText(ch.ifNotFound)}</span>}
-                </li>
+      <Section cls="s-chg" title="The tables">
+        <div class="howto">
+          <span><i class="hstep">1</i> Read down, one question at a time</span>
+          <span><span class="yes-out Haram">Yes ➜ result</span> stop here with this result</span>
+          <span><b class="no">No ↓</b> go to the next question</span>
+          <span><span class="judge" style="margin:0">Scholar decides</span> the AI Analyst asks you</span>
+        </div>
+        <div class="jump">
+          {families.map((f) => (
+            <div class="fam">
+              <span class="fam-name">{f.name}</span>
+              {f.keys.map((k) => (
+                <a href={`#table-${k}`}>{SECTIONS[k]?.name ?? k}
+                  <span class="mini">{catalog.sections[k].map((ch) => <i class={`d ${tone(ch.ifYes)}`}></i>)}</span>
+                </a>
               ))}
-            </ol>
-          </details>
+            </div>
+          ))}
+        </div>
+        {families.map((f) => (
+          <>
+            <h3 class="fam-head">{f.name}</h3>
+            {f.keys.map((k) => {
+              const checks = catalog.sections[k];
+              return (
+                <details class="type" id={`table-${k}`} open={k === "ZERO"}>
+                  <summary>
+                    <span class="t-name">{SECTIONS[k]?.name ?? k}</span>
+                    <span class="mini" title="The possible results, in order">{checks.map((ch) => <i class={`d ${tone(ch.ifYes)}`} title={`${ch.id}: ${ch.ifYes ?? ""}`}></i>)}</span>
+                    <small>{checks.length} {checks.length === 1 ? "question" : "questions"} · {SECTIONS[k]?.what ?? ""}</small>
+                  </summary>
+                  <div class="ladder">
+                    {checks.map((ch, i) => {
+                      const last = ch.question.startsWith("Otherwise");
+                      return (
+                        <div class={`rung${last ? " end" : ""}`}>
+                          <div class="node"><span>{last ? "✓" : i + 1}</span>{i < checks.length - 1 && !/^Go on/.test(ch.ifYes ?? "") && <em class="no">No ↓</em>}</div>
+                          <div class="q">
+                            <small>{ch.id}</small>
+                            <p>{ch.question}{ch.judgment && <span class="judge">Scholar decides</span>}</p>
+                            {ch.ifNotFound && <p class="nf">If the fact cannot be found: {codeText(ch.ifNotFound)}</p>}
+                          </div>
+                          {ch.ifYes && <div class={`yes-out ${tone(ch.ifYes)}`}>{last ? "" : "Yes ➜ "}{codeText(ch.ifYes)}</div>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </details>
+              );
+            })}
+          </>
         ))}
       </Section>
 
@@ -494,8 +577,12 @@ export const LibraryPage = ({ rows }: { rows: Row[] }) => {
         ]} />
       </Section>
       <Section cls="s-lib" title="All approved tokens" count={rows.length}>
-        {rows.length === 0 ? <p class="empty">Nothing here.</p> : (
-          <table class="sortable">
+        {rows.length === 0 ? <p class="empty">Nothing here.</p> : (<>
+          <div class="libbar">
+            <input id="lib-search" type="search" placeholder="Search by name or ticker, e.g. Bitcoin or BTC" autocomplete="off" />
+            <span id="lib-shown" class="muted"></span>
+          </div>
+          <table class="sortable" id="lib-table" data-page-size="100">
             <thead><tr><th data-sortable>Token</th><th data-sortable>Class</th><th data-sortable>Result</th><th data-sortable>Approved</th></tr></thead>
             <tbody>
               {rows.map((r) => (
@@ -508,7 +595,8 @@ export const LibraryPage = ({ rows }: { rows: Row[] }) => {
               ))}
             </tbody>
           </table>
-        )}
+          <div id="lib-pager" class="pager"></div>
+        </>)}
       </Section>
     </Layout>
   );

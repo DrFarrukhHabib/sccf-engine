@@ -99,8 +99,8 @@ a.code[data-tip]:hover::after{content:attr(data-tip);position:absolute;left:50%;
 .legend-f button.on{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand)}
 .legend-f .sw{width:14px;height:14px;border-radius:4px;flex:none}
 .legend-f .n{margin-left:auto;font-weight:700}.legend-f .p{color:var(--muted);width:52px;text-align:right}
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;counter-reset:step}
-.step{position:relative;background:var(--card-2);border:1px solid var(--line);border-radius:14px;padding:16px 18px 16px 58px}
+.steps{display:flex;align-items:stretch;gap:10px;flex-wrap:wrap;counter-reset:step}
+.step{flex:1 1 190px;position:relative;background:var(--card-2);border:1px solid var(--line);border-radius:14px;padding:16px 18px 16px 58px}
 .step::before{counter-increment:step;content:counter(step);position:absolute;left:16px;top:16px;width:30px;height:30px;border-radius:50%;background:var(--grad);color:#fff;display:grid;place-items:center;font-weight:700}
 .step b{display:block;margin-bottom:2px}.step span{color:var(--soft);font-size:11pt}
 .codes{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
@@ -120,6 +120,51 @@ details.type li{padding:8px 0;border-bottom:1px solid var(--line)}details.type l
 .outcome.Halal{color:var(--halal);background:var(--halal-bg);border-color:var(--halal-line)}.outcome.Doubtful{color:var(--doubt);background:var(--doubt-bg);border-color:var(--doubt-line)}.outcome.Haram{color:var(--haram);background:var(--haram-bg);border-color:var(--haram-line)}.outcome.Check{color:var(--check);background:var(--check-bg)}
 .judge{display:inline-block;margin-left:8px;font-size:9.5pt;font-weight:700;color:var(--q);border:1px solid var(--q);border-radius:999px;padding:0 8px}
 .nf{color:var(--muted);font-size:10pt;margin-left:6px}
+.step-arrow{display:grid;place-items:center;font-size:20pt;color:var(--brand-ink);flex:none}
+@media (max-width:820px){.step-arrow{transform:rotate(90deg);width:100%}}
+.howto{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;padding:12px 16px;border:1px dashed var(--line-2);border-radius:12px;margin-bottom:14px;color:var(--soft);font-size:10.5pt}
+.howto .hstep{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--grad);color:#fff;font-style:normal;font-weight:700;margin-right:4px}
+.howto .no{color:var(--muted)}
+.jump{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;margin-bottom:8px;align-items:start}
+.jump .fam{background:var(--card-2);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.jump .fam-name{display:block;font-size:9.5pt;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--brand-ink);margin-bottom:6px}
+.jump a{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;color:var(--ink);text-decoration:none;font-size:11pt;border-top:1px solid var(--line)}
+.jump a:first-of-type{border-top:0}.jump a:hover{color:var(--brand-ink)}
+.mini{display:inline-flex;gap:3px;align-items:center;flex:none}
+.mini .d{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--line-2)}
+.d.Halal{background:var(--halal)}.d.Doubtful{background:var(--doubt)}.d.Haram{background:var(--haram)}.d.Check{background:var(--check)}
+.fam-head{margin:22px 0 4px;font-size:12pt;color:var(--brand-ink);letter-spacing:.04em;text-transform:uppercase}
+details.type summary{align-items:center;flex-wrap:wrap}
+details.type summary .t-name{font-size:12.5pt}
+details.type summary small{flex-basis:100%;padding-left:22px}
+.ladder{padding:6px 18px 18px}
+.rung{display:grid;grid-template-columns:44px 1fr minmax(170px,32%);gap:12px;align-items:start}
+.rung .node{position:relative;display:flex;flex-direction:column;align-items:center;align-self:stretch}
+.rung .node>span{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:10.5pt;background:var(--card);border:2px solid var(--brand);color:var(--brand-ink);z-index:1}
+.rung.end .node>span{background:var(--grad);border-color:transparent;color:#fff}
+.rung .node::after{content:"";position:absolute;top:30px;bottom:-12px;width:2px;background:var(--line-2)}
+.rung:last-child .node::after{display:none}
+.rung .node .no{position:absolute;top:44px;font-style:normal;font-size:9pt;font-weight:700;color:var(--muted);background:var(--card-2);padding:2px 0;z-index:1}
+.rung .q{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:14px}
+.rung.end .q{border-style:dashed}
+.rung .q small{font-family:'IBM Plex Mono',monospace;color:var(--muted);font-size:9.5pt}
+.rung .q p{margin:2px 0 0}.rung .q .nf{margin:6px 0 0;font-size:10pt}
+.yes-out{align-self:center;margin-bottom:14px;font-size:10.5pt;font-weight:600;padding:8px 12px;border-radius:12px;background:var(--card);border:1px solid var(--line-2);color:var(--soft)}
+.yes-out.Halal{color:var(--halal);background:var(--halal-bg);border-color:var(--halal-line)}.yes-out.Doubtful{color:var(--doubt);background:var(--doubt-bg);border-color:var(--doubt-line)}
+.yes-out.Haram{color:var(--haram);background:var(--haram-bg);border-color:var(--haram-line)}.yes-out.Check{color:var(--check);background:var(--check-bg)}
+.howto .yes-out{display:inline-block;padding:2px 10px;margin:0 4px 0 0}
+@media (max-width:820px){.rung{grid-template-columns:36px 1fr}.yes-out{grid-column:2;margin-top:-8px}}
+tr.elig td:first-child{box-shadow:inset 4px 0 0 var(--ok)}
+tr.elig{background:var(--ok-bg)}
+.tag-ok{display:inline-block;margin-top:4px;color:var(--ok);border:1px solid var(--ok);border-radius:999px;padding:0 10px;font-size:10pt;font-weight:700}
+.card.oneclick{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:0}
+.libbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px}
+.libbar input{max-width:420px}
+.pager{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:14px}
+.pager button{background:var(--card-2);color:var(--ink);border:1px solid var(--line-2);padding:6px 12px;min-width:40px}
+.pager button.on{background:var(--grad);color:#fff;border-color:transparent}
+.pager button:disabled{opacity:.4;cursor:default}
+
 .same{color:var(--ok);font-weight:700}.changed{color:var(--haram);font-weight:700}.muted{color:var(--muted)}
 .flag{display:inline-block;margin-top:4px;color:var(--q);background:var(--q-bg);border-radius:999px;padding:1px 10px;font-size:10pt;font-weight:700}
 .token a{font-weight:600;text-decoration:none;color:var(--ink)}.token a:hover{color:var(--brand-ink)}.token .muted{font-size:10pt}
@@ -162,13 +207,89 @@ function sortTable(th) {
   var rows = Array.prototype.slice.call(tbody.rows);
   rows.sort(function (a, b) { var n = key(a).localeCompare(key(b), undefined, { numeric: true }); return dir === 'asc' ? n : -n; });
   rows.forEach(function (r) { tbody.appendChild(r); });
+  try { sessionStorage.setItem(sortKey(table), idx + ':' + dir); } catch (err) {}
+  if (table.id === 'lib-table') libRender(libPage);
 }
+/* Remember each table's sort order and the page's scroll position for this browser tab, so approving or
+   returning a token brings you back to the same place, sorted the same way. */
+function sortKey(table) {
+  var sec = table.closest('section'), all = document.querySelectorAll('table.sortable');
+  return 'desk-sort:' + location.pathname + ':' + ((sec && sec.id) || Array.prototype.indexOf.call(all, table));
+}
+function restoreSorts() {
+  document.querySelectorAll('table.sortable').forEach(function (table) {
+    var saved = null;
+    try { saved = sessionStorage.getItem(sortKey(table)); } catch (err) {}
+    if (!saved) return;
+    var p = saved.split(':'), th = table.tHead && table.tHead.rows[0].children[+p[0]];
+    if (!th || !th.hasAttribute('data-sortable')) return;
+    th.setAttribute('data-dir', p[1] === 'asc' ? 'desc' : 'asc');
+    sortTable(th);
+  });
+}
+var POS_KEY = 'desk-pos:' + location.pathname;
+function savePos() { try { sessionStorage.setItem(POS_KEY, JSON.stringify({ y: window.scrollY, t: Date.now() })); } catch (err) {} }
+function restorePos() {
+  var saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem(POS_KEY) || 'null'); } catch (err) {}
+  if (saved && 30 * 60 * 1000 > Date.now() - saved.t) {
+    if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+    requestAnimationFrame(function () { window.scrollTo(0, saved.y); });
+  }
+}
+window.addEventListener('pagehide', savePos);
+document.addEventListener('submit', savePos, true);
+document.addEventListener('click', function (e) { if (e.target.closest('a[href]')) savePos(); }, true);
+
+/* Approved page: search by name or ticker, the chart's result filter, and pages of 100. */
+var libPage = 1, libFilter = null;
+function libRender(page) {
+  var table = document.getElementById('lib-table');
+  if (!table) return;
+  var size = +table.getAttribute('data-page-size') || 100;
+  var box = document.getElementById('lib-search'), q = box ? box.value.trim().toLowerCase() : '';
+  var rows = Array.prototype.slice.call(table.tBodies[0].rows);
+  var hits = rows.filter(function (tr) {
+    if (libFilter && tr.getAttribute('data-status') !== libFilter) return false;
+    return !q || tr.cells[0].textContent.toLowerCase().indexOf(q) !== -1;
+  });
+  var pages = Math.max(1, Math.ceil(hits.length / size));
+  libPage = Math.min(Math.max(1, page), pages);
+  var from = (libPage - 1) * size, to = from + size;
+  rows.forEach(function (tr) { tr.style.display = 'none'; });
+  hits.slice(from, to).forEach(function (tr) { tr.style.display = ''; });
+  var shown = document.getElementById('lib-shown');
+  if (shown) shown.textContent = hits.length ? 'Showing ' + (from + 1) + '–' + Math.min(to, hits.length) + ' of ' + hits.length : 'No token matches';
+  var pager = document.getElementById('lib-pager');
+  if (!pager) return;
+  pager.textContent = '';
+  if (pages === 1) return;
+  var add = function (label, n, on, off) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = label; b.setAttribute('data-page', String(n));
+    if (on) b.className = 'on';
+    if (off) b.disabled = true;
+    pager.appendChild(b);
+  };
+  add('‹ Previous', libPage - 1, false, libPage === 1);
+  for (var i = 1; pages >= i; i++) add(String(i), i, i === libPage, false);
+  add('Next ›', libPage + 1, false, libPage === pages);
+}
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('#lib-pager [data-page]');
+  if (!b || b.disabled) return;
+  libRender(+b.getAttribute('data-page'));
+  var t = document.getElementById('lib-table');
+  if (t) t.closest('section').scrollIntoView({ behavior: 'smooth' });
+});
+document.addEventListener('input', function (e) { if (e.target.id === 'lib-search') libRender(1); });
 document.addEventListener('click', function (e) {
   var f = e.target.closest('[data-filter]');
   if (!f) return;
   var want = f.getAttribute('data-filter'), on = f.classList.contains('on');
   document.querySelectorAll('[data-filter]').forEach(function (b) { b.classList.remove('on'); });
   if (!on && want !== 'all') f.classList.add('on');
+  if (document.getElementById('lib-table')) { libFilter = (on || want === 'all') ? null : want; libRender(1); return; }
   document.querySelectorAll('tr[data-status]').forEach(function (tr) {
     tr.style.display = (on || want === 'all' || tr.getAttribute('data-status') === want) ? '' : 'none';
   });
@@ -193,6 +314,9 @@ document.addEventListener('click', function (e) {
   if (b.hasAttribute('data-fill')) { box.value = b.getAttribute('data-fill'); } else { box.value = ''; }
   box.focus();
 });
+restoreSorts();
+libRender(1);
+restorePos();
 `;
 
 const MENU: [string, string][] = [

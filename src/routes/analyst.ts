@@ -60,8 +60,25 @@ analyst.get("/catalog", async (c) => {
   return c.json({ version: catalog.version, sections });
 });
 
+/** Records when the AI Analyst last checked in, so the desk can show it. */
+const seen = (db: D1Database) =>
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('analyst_seen', ?)").bind(new Date().toISOString()).run();
+
+/**
+ * Tokens the Scholar returned or reopened that still have no newer draft. They stay on this list until a new
+ * draft arrives, even if the answer was marked applied without one.
+ */
+export const REDRAFTS_SQL = `SELECT q.id AS questionId, q.asset_id AS assetId, a.name, a.ticker, q.answer AS note, q.answered_at AS answeredAt,
+    (SELECT r.id FROM rulings r WHERE r.asset_id = q.asset_id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS supersedes
+  FROM questions q JOIN assets a ON a.id = q.asset_id
+  WHERE q.answer IS NOT NULL AND (q.question LIKE 'Returned by the Scholar%' OR q.question LIKE 'Reopened by the Scholar%')
+    AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.asset_id = q.asset_id AND n.created_at > q.answered_at)
+  ORDER BY q.answered_at`;
+
 analyst.get("/queue", async (c) => {
   const db = c.env.DB;
+  await seen(db);
+  const redrafts = await db.prepare(REDRAFTS_SQL).all();
   // Order: the Scholar's token requests, the fast lane, then the frozen wave by rank (registered tokens first, then new ones).
   const requests = await db.prepare("SELECT id, text, at FROM requests WHERE type = 'scholar-token' AND status = 'open' ORDER BY at").all();
   const lane = await fastLane(db, BATCH);
@@ -85,7 +102,7 @@ analyst.get("/queue", async (c) => {
     )
     .bind(BATCH).all();
   const backfill = await backfillList(db, BACKFILL);
-  return c.json({ requests: requests.results, fastLane: lane, firstReviews: firstReviews.results, reReviews: reReviews.results, unlisted: unlisted.results, backfill });
+  return c.json({ redrafts: redrafts.results, requests: requests.results, fastLane: lane, firstReviews: firstReviews.results, reReviews: reReviews.results, unlisted: unlisted.results, backfill });
 });
 
 /** The week's work in numbers, for the weekly check-in. */
@@ -329,6 +346,7 @@ analyst.post("/assets", async (c) => {
 
 /** The Scholar's answers that the analyst has not yet acted on. */
 analyst.get("/answers", async (c) => {
+  await seen(c.env.DB);
   const { results } = await c.env.DB.prepare(
     `SELECT q.id, q.asset_id, q.ruling_id, q.question, q.context, q.answer, q.answered_at,
        (SELECT r.id FROM rulings r WHERE r.asset_id = q.asset_id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latestRulingId
