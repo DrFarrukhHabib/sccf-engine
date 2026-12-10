@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
-import { dueReReviews, exportAll, pruneSnapshots, recordSnapshot, restoreExport, RUNS_KEPT, runDaily, SNAPSHOT_NIGHTS, syncRegister } from "../src/jobs/daily";
+import { dueReReviews, exportAll, pruneBackups, pruneSnapshots, recordSnapshot, restoreExport, RUNS_KEPT, runDaily, SNAPSHOT_NIGHTS, syncRegister } from "../src/jobs/daily";
 
 const db = env.DB;
 const listings = [
@@ -139,5 +139,50 @@ describe("daily job record and housekeeping (code review item 11)", () => {
     await runDaily({ DB: db, BACKUPS: env.BACKUPS } as any, { listings: async () => listings, writeRegister: async () => {} });
     const n = await db.prepare("SELECT COUNT(*) AS n FROM job_runs WHERE job = 'daily'").first<{ n: number }>();
     expect(n?.n).toBe(RUNS_KEPT);
+  });
+});
+
+describe("backup retention (90 days)", () => {
+  const put = (k: string) => env.BACKUPS.put(k, "{}");
+  const keys = async () => (await env.BACKUPS.list({ prefix: "exports/" })).objects.map((o) => o.key).sort();
+
+  it("deletes backups older than 90 days but always keeps the newest 30 files", async () => {
+    for (const o of (await env.BACKUPS.list()).objects) await env.BACKUPS.delete(o.key);
+    // 40 daily backups from 1 June to 10 July 2026, and one from 20 Nov 2026.
+    for (let i = 0; i < 40; i++) {
+      const d = new Date(Date.UTC(2026, 5, 1 + i)).toISOString();
+      await put(`exports/${d.slice(0, 10)}/${d}.json`);
+    }
+    await put("exports/2026-11-20/2026-11-20T03:17:00.000Z.json");
+    await put("notes/readme.txt");
+    const deleted = await pruneBackups(env.BACKUPS, new Date("2026-12-10T03:17:00Z"));
+    // Cutoff 11 Sep: all 41 dated files are older except one, but the newest 30 are kept, so 11 go.
+    expect(deleted).toBe(11);
+    const left = await keys();
+    expect(left).toHaveLength(30);
+    expect(left[0].startsWith("exports/2026-06-12/")).toBe(true);
+    expect((await env.BACKUPS.head("notes/readme.txt"))).not.toBeNull();
+  });
+
+  it("keeps everything when nothing is older than 90 days", async () => {
+    for (const o of (await env.BACKUPS.list()).objects) await env.BACKUPS.delete(o.key);
+    for (let i = 0; i < 35; i++) {
+      const d = new Date(Date.UTC(2026, 10, 1 + i)).toISOString();
+      await put(`exports/${d.slice(0, 10)}/${d}.json`);
+    }
+    expect(await pruneBackups(env.BACKUPS, new Date("2026-12-10T03:17:00Z"))).toBe(0);
+    expect(await keys()).toHaveLength(35);
+  });
+
+  it("runDaily removes old backups only after tonight's backup is written", async () => {
+    for (const o of (await env.BACKUPS.list()).objects) await env.BACKUPS.delete(o.key);
+    for (let i = 0; i < 31; i++) await put(`exports/2025-01-${String(i + 1).padStart(2, "0")}/x.json`);
+    const broken = { put: async () => { throw new Error("R2 unavailable"); }, list: env.BACKUPS.list.bind(env.BACKUPS), delete: env.BACKUPS.delete.bind(env.BACKUPS) } as unknown as R2Bucket;
+    const failed = await runDaily({ DB: db, BACKUPS: broken } as any, { listings: async () => listings, writeRegister: async () => {} });
+    expect(failed.prunedBackups).toBe(0);
+    expect(await keys()).toHaveLength(31);
+    const ok = await runDaily({ DB: db, BACKUPS: env.BACKUPS } as any, { listings: async () => listings, writeRegister: async () => {} });
+    expect(ok.errors).toEqual([]);
+    expect(ok.prunedBackups).toBe(2); // 32 files, newest 30 kept, the 2 oldest are from 2025
   });
 });

@@ -88,6 +88,30 @@ export async function restoreExport(db: D1Database, dump: Dump): Promise<void> {
   await db.batch(stmts);
 }
 
+/** Backups older than this many days are deleted (Scholar's decision of 10 Dec 2026). */
+export const BACKUP_DAYS = 90;
+
+/**
+ * Deletes backup files whose date (from the key, exports/YYYY-MM-DD/...) is more than `days` days before `today`.
+ * Never deletes the newest 30 files, whatever their date. Returns the number of files deleted.
+ */
+export async function pruneBackups(bucket: R2Bucket, today = new Date(), days = BACKUP_DAYS): Promise<number> {
+  const cutoff = new Date(today.getTime() - days * 86_400_000).toISOString().slice(0, 10);
+  const keys: string[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const listed = await bucket.list({ prefix: "exports/", cursor, limit: 1000 });
+    keys.push(...listed.objects.map((o) => o.key));
+    if (!listed.truncated) break;
+    cursor = listed.cursor;
+  }
+  const dated = keys.map((k) => ({ k, day: /^exports\/(\d{4}-\d{2}-\d{2})\//.exec(k)?.[1] })).filter((x) => x.day) as { k: string; day: string }[];
+  dated.sort((a, b) => (a.k < b.k ? 1 : -1));
+  const old = dated.slice(30).filter((x) => x.day < cutoff).map((x) => x.k);
+  for (let i = 0; i < old.length; i += 1000) await bucket.delete(old.slice(i, i + 1000));
+  return old.length;
+}
+
 export interface JobEnv {
   DB: D1Database; BACKUPS?: R2Bucket; CMC_API_KEY?: string;
   GOOGLE_SA_JSON?: string; REGISTER_SHEET_ID?: string; REGISTER_TAB?: string;
@@ -98,7 +122,7 @@ export interface JobDeps { listings?: () => Promise<Listing[]>; writeRegister?: 
 export const RUNS_KEPT = 90;
 
 export interface DailyReport {
-  runId: number | null; due: number; fastLane: number; registerRows: number; prunedSnapshots: number;
+  runId: number | null; due: number; fastLane: number; registerRows: number; prunedSnapshots: number; prunedBackups: number;
   backupKey: string; backupBytes: number; errors: string[];
 }
 
@@ -107,7 +131,7 @@ export interface DailyReport {
  * The run is recorded in job_runs when it starts and again when it ends, so a run that never finishes stays visible.
  */
 export async function runDaily(env: JobEnv, deps: JobDeps = {}): Promise<DailyReport> {
-  const report: DailyReport = { runId: null, due: 0, fastLane: 0, registerRows: 0, prunedSnapshots: 0, backupKey: "", backupBytes: 0, errors: [] };
+  const report: DailyReport = { runId: null, due: 0, fastLane: 0, registerRows: 0, prunedSnapshots: 0, prunedBackups: 0, backupKey: "", backupBytes: 0, errors: [] };
   const step = async (name: string, fn: () => Promise<void>) => {
     try { await fn(); } catch (e) { report.errors.push(`${name}: ${(e as Error).message}`); }
   };
@@ -132,6 +156,8 @@ export async function runDaily(env: JobEnv, deps: JobDeps = {}): Promise<DailyRe
     report.backupKey = key;
     report.backupBytes = saved?.size ?? body.length;
   });
+  // Old backups go only after tonight's backup is safely written.
+  if (env.BACKUPS && report.backupKey) await step("old backups", async () => { report.prunedBackups = await pruneBackups(env.BACKUPS!); });
   await step("run record", async () => {
     if (report.runId === null) return;
     await env.DB.batch([
