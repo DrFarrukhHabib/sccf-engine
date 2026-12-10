@@ -395,7 +395,7 @@ describe("reopening a published ruling", () => {
   };
 
   it("the Approved list links each token to its ruling page", async () => {
-    await publish("SCCF-0950", "P-1");
+    await publish("SCCF-0977", "P-1");
     expect(await (await desk("/desk/library")).text()).toContain('href="/desk/rulings/P-1"');
   });
 
@@ -409,7 +409,7 @@ describe("reopening a published ruling", () => {
     const res = await desk("/desk/rulings/P-1/reopen", form({ note: "FIAT-4 should be no: the past finding was settled.", action: "withdraw" }));
     expect(res.status).toBe(303);
     expect(await isPublic(db, "P-1")).toBe(false);
-    const q = await db.prepare("SELECT question, answer, answered_at, applied, ruling_id FROM questions WHERE asset_id = 'SCCF-0950'").first<any>();
+    const q = await db.prepare("SELECT question, answer, answered_at, applied, ruling_id FROM questions WHERE asset_id = 'SCCF-0977'").first<any>();
     expect(q).toMatchObject({ question: "Reopened by the Scholar: redraft this token following the answer.", answer: "FIAT-4 should be no: the past finding was settled.", applied: 0, ruling_id: "P-1" });
     expect(q.answered_at).toBeTruthy();
   });
@@ -649,5 +649,31 @@ describe("contract addresses on the ruling page", () => {
     expect(html).toContain("0xDESKADDRESS");
     expect(html).not.toContain("0xOTHERDRAFT");
     expect(html).toContain("Not yet checked on-chain.");
+  });
+});
+
+describe("what a redraft is compared with", () => {
+  it("an open redraft that replaced another draft is compared with the published ruling", async () => {
+    const r = (id: string, sup: string | null, created: string) =>
+      db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, supersedes, created_at) VALUES (?, 'CMP-1', '1.0', 'Halal', 'H2', 'High', ?, ?)").bind(id, sup, created);
+    await db.batch([
+      db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('CMP-1', 'Compare Coin', 'CMP', 'FIAT')"),
+      r("CP-pub", null, "2026-12-01T00:00:00Z"),
+      db.prepare("INSERT INTO signatures (ruling_id, role, by_whom, at) VALUES ('CP-pub', 'approved', 'Shariah Scholar', '2026-12-01T01:00:00Z')"),
+      r("CP-d1", "CP-pub", "2026-12-02T00:00:00Z"),
+      r("CP-d2", "CP-d1", "2026-12-03T00:00:00Z"),
+      db.prepare("INSERT INTO ruling_checks (ruling_id, check_id, answer) VALUES ('CP-pub', 'FIAT-1', 'no'), ('CP-pub', 'FIAT-4', 'no')"),
+      db.prepare("INSERT INTO ruling_checks (ruling_id, check_id, answer) VALUES ('CP-d1', 'FIAT-1', 'yes'), ('CP-d1', 'FIAT-4', 'no')"),
+      db.prepare("INSERT INTO ruling_checks (ruling_id, check_id, answer) VALUES ('CP-d2', 'FIAT-1', 'yes'), ('CP-d2', 'FIAT-4', 'yes')"),
+    ]);
+    const html = await (await desk("/desk/rulings/CP-d2")).text();
+    expect(html).toContain("Changes from the published ruling");
+    expect(html).toContain("Published ruling:");
+    const changes = html.slice(html.indexOf('id="changes"'), html.indexOf("</table>", html.indexOf('id="changes"')));
+    expect(changes).toContain("FIAT-1");
+    expect(changes).toContain("FIAT-4");
+    // the replaced draft is no longer open: compared with the ruling it replaced
+    const old = await (await desk("/desk/rulings/CP-d1")).text();
+    expect(old).toContain("Changes since the earlier ruling");
   });
 });

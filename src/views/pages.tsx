@@ -284,8 +284,8 @@ const Briefing = ({ json }: { json: string | null }) => {
 
 const ANSWER_LABEL: Record<string, string> = { yes: "Yes", no: "No", not_found: "Not found" };
 
-export const RulingPage = ({ r, checks, changes, previous, isOpen, questions, decidingText, publicText = null, networks = [], published = false }: {
-  r: Row; checks: Row[]; changes: Change[] | null; previous: Row | null; isOpen: boolean; questions: Row[]; decidingText: string | null;
+export const RulingPage = ({ r, checks, changes, previous, previousPublished = false, isOpen, questions, decidingText, publicText = null, networks = [], published = false }: {
+  r: Row; checks: Row[]; changes: Change[] | null; previous: Row | null; previousPublished?: boolean; isOpen: boolean; questions: Row[]; decidingText: string | null;
   publicText?: Row | null; networks?: Row[]; published?: boolean;
 }) => (
   <Layout title={`${r.name} (${r.ticker})`} active="/desk/queue">
@@ -301,7 +301,7 @@ export const RulingPage = ({ r, checks, changes, previous, isOpen, questions, de
       <InShort r={r} checks={checks} decidingText={decidingText} />
       <p class="meta">
         {r.earlier_status && <>Earlier published: {r.earlier_status} · </>}
-        {previous && <>Earlier ruling: <Status status={previous.status} code={previous.code} /> · </>}
+        {previous && <>{previousPublished ? "Published ruling" : "Earlier ruling"}: <Status status={previous.status} code={previous.code} /> · </>}
         Table {r.class ?? ""}{r.asset_class && r.class && r.asset_class !== r.class && <> <span class="flag">not the token's registered class ({r.asset_class})</span></>} · criteria {r.criteria_version} · <a href={`/desk/rulings/${r.id}/card`}>See the card as users will</a>
         {safeUrl(r.card_url) && <> · <a href={safeUrl(r.card_url)!} target="_blank" rel="noopener noreferrer">Ruling report</a></>}
       </p>
@@ -370,7 +370,7 @@ export const RulingPage = ({ r, checks, changes, previous, isOpen, questions, de
     )}
 
     {changes && (
-      <Section cls="s-chg" title="Changes since the earlier ruling" count={changes.length}>
+      <Section cls="s-chg" title={previousPublished ? "Changes from the published ruling" : "Changes since the earlier ruling"} count={changes.length}>
         {changes.length === 0 ? <p class="empty">No answer changed.</p> : (
           <table id="changes">
             <thead><tr><th>Check</th><th>Before</th><th>Now</th><th>Source</th></tr></thead>
