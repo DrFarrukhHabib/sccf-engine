@@ -136,3 +136,26 @@ describe("the whole check", () => {
     expect(daily?.n).toBe(0);
   });
 });
+
+describe("public status page", () => {
+  it("shows levels and check names only, the previous level, and turns red when the daily check is two days late", async () => {
+    const { app } = await import("../src/index");
+    let res = await app.request("/health/status", {}, env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await res.json()).toMatchObject({ level: "amber", checkedAt: null, previousLevel: null, checks: [{ check: "Daily check", level: "amber" }] });
+
+    const red = await runHealth({ DB: db, BACKUPS: env.BACKUPS }, new Date());
+    await saveHealth(db, red);
+    await saveHealth(db, { ...red, level: "green", checks: red.checks.map((c) => ({ ...c, level: "green" as const })) });
+    const body = await (await app.request("/health/status", {}, env)).json<any>();
+    expect(body.level).toBe("green");
+    expect(body.previousLevel).toBe("red");
+    expect(body.checks).toHaveLength(6);
+    expect(Object.keys(body.checks[0]).sort()).toEqual(["check", "level"]);
+    expect(JSON.stringify(body)).not.toMatch(/reason|Last|hours|error/i);
+
+    const late = asShown(red, new Date(Date.parse(red.checkedAt) + 51 * 3600_000));
+    expect(late.checks[0]).toMatchObject({ id: "checker", level: "red" });
+  });
+});

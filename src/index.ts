@@ -3,7 +3,7 @@ import { analyst } from "./routes/analyst";
 import { createDesk } from "./routes/desk";
 import { api } from "./routes/api";
 import { runDaily } from "./jobs/daily";
-import { runHealth, saveHealth } from "./health";
+import { publicStatus, recentHealth, runHealth, saveHealth } from "./health";
 
 export type Bindings = {
   DB: D1Database;
@@ -28,6 +28,11 @@ export const DAILY_CRON = "17 3 * * *";
 export const HEALTH_CRON = "47 4 * * *";
 export const app = new Hono<{ Bindings: Bindings }>();
 app.get("/health", (c) => c.json({ ok: true }));
+// The engine's daily self-check, levels only (the desk shows the reasons). Read by the email alert task.
+app.get("/health/status", async (c) => {
+  c.header("Cache-Control", "no-store");
+  return c.json(publicStatus(await recentHealth(c.env.DB)));
+});
 app.route("/analyst", analyst);
 app.route("/desk", createDesk());
 app.route("/v1", api);
