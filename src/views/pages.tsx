@@ -301,7 +301,7 @@ export const RulingPage = ({ r, checks, changes, previous, isOpen, questions, de
       <p class="meta">
         {r.earlier_status && <>Earlier published: {r.earlier_status} · </>}
         {previous && <>Earlier ruling: <Status status={previous.status} code={previous.code} /> · </>}
-        Table {r.class ?? ""} · criteria {r.criteria_version} · <a href={`/desk/rulings/${r.id}/card`}>See the card as users will</a>
+        Table {r.class ?? ""}{r.asset_class && r.class && r.asset_class !== r.class && <> <span class="flag">not the token's registered class ({r.asset_class})</span></>} · criteria {r.criteria_version} · <a href={`/desk/rulings/${r.id}/card`}>See the card as users will</a>
         {safeUrl(r.card_url) && <> · <a href={safeUrl(r.card_url)!} target="_blank" rel="noopener noreferrer">Ruling report</a></>}
       </p>
     </Section>

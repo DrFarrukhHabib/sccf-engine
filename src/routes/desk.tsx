@@ -82,7 +82,7 @@ export function createDesk(opts: DeskOptions = {}) {
   });
 
   const load = async (db: D1Database, id: string) =>
-    db.prepare(`SELECT r.*, a.name, a.ticker, a.old_status, a.old_code, a.earlier_status, ${PENDING_COLS}
+    db.prepare(`SELECT r.*, a.name, a.ticker, a.class AS asset_class, a.old_status, a.old_code, a.earlier_status, ${PENDING_COLS}
       FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE r.id = ?`).bind(id).first<Record<string, any>>();
   const checksOf = async (db: D1Database, id: string) =>
     (await db.prepare(
