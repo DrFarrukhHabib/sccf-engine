@@ -89,7 +89,7 @@ export function createDesk(opts: DeskOptions = {}) {
       FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE r.id = ?`).bind(id).first<Record<string, any>>();
   const checksOf = async (db: D1Database, id: string) =>
     (await db.prepare(
-      `SELECT rc.*, cc.question FROM ruling_checks rc
+      `SELECT rc.*, COALESCE(rc.question, cc.question) AS question, (rc.question IS NULL AND cc.question IS NOT NULL) AS wording_today FROM ruling_checks rc
        LEFT JOIN catalog_checks cc ON cc.id = rc.check_id AND cc.version = (SELECT criteria_version FROM rulings WHERE id = rc.ruling_id)
        WHERE rc.ruling_id = ? ORDER BY rc.check_id`,
     ).bind(id).all<Record<string, any>>()).results;
@@ -126,7 +126,8 @@ export function createDesk(opts: DeskOptions = {}) {
     const open = open_;
     const questions = (await db.prepare(`${OPEN_QUESTIONS} AND (q.asset_id = ? OR q.ruling_id = ?) ORDER BY q.created_at`)
       .bind(r.asset_id, r.id).all<Record<string, any>>()).results;
-    const deciding = await db.prepare("SELECT question FROM catalog_checks WHERE id = ? AND version = ?")
+    // The wording the ruling was decided under; older rulings did not record it, so today's wording is shown for them.
+    const deciding = r.deciding_question ? { question: r.deciding_question as string } : await db.prepare("SELECT question FROM catalog_checks WHERE id = ? AND version = ?")
       .bind(r.deciding_check, r.criteria_version).first<{ question: string }>();
     const networks = (await db.prepare("SELECT network, address FROM network_addresses WHERE ruling_id = ? ORDER BY network, address")
       .bind(r.id).all<Record<string, string>>()).results;

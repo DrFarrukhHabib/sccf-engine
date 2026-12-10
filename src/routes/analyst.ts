@@ -297,6 +297,9 @@ analyst.post("/drafts", async (c) => {
   }
 
   const id = crypto.randomUUID();
+  // The exact wording each answer was given to, kept with the ruling (rule wording can change later).
+  const wording = new Map<string, string>();
+  for (const checks of Object.values(catalog.sections)) for (const ch of checks) wording.set(ch.id, ch.question);
   const allAnswers: Record<string, Answer> = { ...b.answers };
   for (const r of b.rewards ?? []) Object.assign(allAnswers, r.answers);
   if (b.feature) Object.assign(allAnswers, b.feature.answers);
@@ -305,10 +308,11 @@ analyst.post("/drafts", async (c) => {
 
   await db.batch([
     db.prepare(
-      `INSERT INTO rulings (id, asset_id, criteria_version, status, code, class, confidence, review_type, deciding_check,
+      `INSERT INTO rulings (id, asset_id, criteria_version, status, code, class, confidence, review_type, deciding_check, deciding_question,
          checks_structured, send_to_scholar, card_url, prepared_at, supersedes, created_at, briefing)
-       VALUES (?, ?, '1.0', ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, '1.0', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
     ).bind(id, b.assetId, outcome.status, outcome.code, b.section, b.confidence, reviewType, outcome.decidingCheckId,
+      (outcome.decidingCheckId && wording.get(outcome.decidingCheckId)) ?? null,
       outcome.sendToScholar ? 1 : 0, b.cardUrl?.trim() || null, now, b.supersedes ?? null, now,
       JSON.stringify({ project: b.briefing!.project!.trim(), token: b.briefing!.token!.trim(),
         findings: b.briefing!.findings!.filter((f) => typeof f === "string" && f.trim()).map((f) => f.trim()),
@@ -316,8 +320,8 @@ analyst.post("/drafts", async (c) => {
         reasoning: b.briefing!.reasoning!.trim() })),
     ...Object.entries(allAnswers).map(([checkId, answer]) => {
       const ev = b.evidence?.[checkId];
-      return db.prepare("INSERT INTO ruling_checks (ruling_id, check_id, answer, evidence, source_url, accessed_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .bind(id, checkId, answer, ev?.evidence ?? null, ev?.sourceUrl ?? null, ev?.accessedAt ?? null);
+      return db.prepare("INSERT INTO ruling_checks (ruling_id, check_id, answer, evidence, source_url, accessed_at, question) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(id, checkId, answer, ev?.evidence ?? null, ev?.sourceUrl ?? null, ev?.accessedAt ?? null, wording.get(checkId) ?? null);
     }),
     db.prepare("INSERT INTO public_fields (ruling_id, what, why, how, know, usage_line, card_json) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .bind(id, b.publicFields.what, b.publicFields.why ?? null, b.publicFields.how ?? null, b.publicFields.know ?? null, card.usageLine, JSON.stringify(card)),

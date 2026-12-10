@@ -386,7 +386,8 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
         <tbody>
           {checks.map((c) => (
             <tr>
-              <td><b>{c.check_id}</b>{c.question && <><br /><span class="muted">{c.question}</span></>}</td>
+              <td><b>{c.check_id}</b>{c.question && <><br /><span class="muted">{c.question}</span></>}
+                {c.wording_today ? <><br /><span class="muted" title="This ruling was written before question wording was kept with each ruling">(today's wording; the wording at the time was not recorded)</span></> : ""}</td>
               <td><span class={`ans ans-${c.answer}`}>{ANSWER_LABEL[c.answer] ?? c.answer}</span></td><td>{c.evidence ?? ""}</td>
               <td>{safeUrl(c.source_url) ? <a href={safeUrl(c.source_url)!} target="_blank" rel="noopener noreferrer">source</a> : (c.source_url ?? "")}</td>
             </tr>

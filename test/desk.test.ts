@@ -677,3 +677,23 @@ describe("what a redraft is compared with", () => {
     expect(old).toContain("Changes since the earlier ruling");
   });
 });
+
+describe("question wording kept with each ruling", () => {
+  it("shows the wording the ruling was decided under, even after the rulebook wording changes", async () => {
+    await db.batch([
+      db.prepare("INSERT OR REPLACE INTO catalog_checks (id, version, position, section, type, question) VALUES ('WQ-1', '1.0', 9001, 'WQ', 'Status', 'Today''s wording of the question?')"),
+      db.prepare("INSERT OR REPLACE INTO catalog_checks (id, version, position, section, type, question) VALUES ('WQ-2', '1.0', 9002, 'WQ', 'Status', 'Second question today?')"),
+      db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('WQ-A', 'Wording Coin', 'WQC', 'UTIL')"),
+      db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, deciding_check, deciding_question, created_at) VALUES ('WQ-R', 'WQ-A', '1.0', 'Halal', 'H1', 'WQ-1', 'The wording at the time?', '2026-12-01T00:00:00Z')"),
+      db.prepare("INSERT INTO ruling_checks (ruling_id, check_id, answer, question) VALUES ('WQ-R', 'WQ-1', 'no', 'The wording at the time?')"),
+      db.prepare("INSERT INTO ruling_checks (ruling_id, check_id, answer) VALUES ('WQ-R', 'WQ-2', 'no')"),
+    ]);
+    const html = await (await desk("/desk/rulings/WQ-R")).text();
+    expect(html).toContain("The wording at the time?");
+    expect(html).not.toContain("Today&#39;s wording of the question?");
+    expect(html).not.toContain("Today's wording of the question?");
+    // a row written before wording was kept shows today's wording, marked as such
+    expect(html).toContain("Second question today?");
+    expect(html).toContain("the wording at the time was not recorded");
+  });
+});
