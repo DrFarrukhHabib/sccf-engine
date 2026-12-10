@@ -52,24 +52,28 @@ function present(r: Row, networks: Networks) {
 }
 type Item = ReturnType<typeof present> & { lastApproved?: { status: string; approvedAt: string | null } };
 
-async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary: boolean; assetId?: string }): Promise<Item[]> {
+/**
+ * The record in force for each asset: the newest approval (as of `asOf`), or for a preliminary client a newer draft.
+ * `assetIds` narrows it to some assets. Always a fixed number of database queries (at most three), however many assets,
+ * because the free plan allows only 50 queries per request.
+ */
+async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary: boolean; assetIds?: string[] }): Promise<Item[]> {
+  if (opts.assetIds && opts.assetIds.length === 0) return [];
   const asOf = opts.asOf ? `${opts.asOf}T23:59:59.999Z` : "9999-12-31";
-  const where = opts.assetId ? "AND x.asset_id = ?2" : "";
-  const run = async (sql: string) => {
-    const stmt = db.prepare(`SELECT ${COLS} FROM (${sql}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id
-      WHERE x.rn = 1 ${where} ORDER BY x.asset_id`);
-    return (await (opts.assetId ? stmt.bind(asOf, opts.assetId) : stmt.bind(asOf)).all<Row>()).results;
-  };
+  const ids = opts.assetIds ? JSON.stringify(opts.assetIds) : null;
+  const only = (col: string, param: string) => (ids ? `AND ${col} IN (SELECT value FROM json_each(${param}))` : "");
+  const signedRows = (await db.prepare(`SELECT ${COLS} FROM (${SIGNED}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id
+      WHERE x.rn = 1 ${only("x.asset_id", "?2")} ORDER BY x.asset_id`).bind(...(ids ? [asOf, ids] : [asOf])).all<Row>()).results;
   const nets: Networks = new Map();
-  const addr = db.prepare(`SELECT asset_id, network, address FROM network_addresses ${opts.assetId ? "WHERE asset_id = ?" : ""} ORDER BY network, address`);
-  for (const n of (await (opts.assetId ? addr.bind(opts.assetId) : addr).all<{ asset_id: string; network: string; address: string }>()).results)
+  const addr = db.prepare(`SELECT asset_id, network, address FROM network_addresses WHERE 1 = 1 ${only("asset_id", "?1")} ORDER BY network, address`);
+  for (const n of (await (ids ? addr.bind(ids) : addr).all<{ asset_id: string; network: string; address: string }>()).results)
     nets.set(n.asset_id, [...(nets.get(n.asset_id) ?? []), { network: n.network, address: n.address }]);
-  const signed = new Map((await run(SIGNED)).map((r) => [r.asset_id, r]));
+  const signed = new Map(signedRows.map((r) => [r.asset_id, r]));
   const items = new Map<string, Item>([...signed].map(([k, r]) => [k, present(r, nets)]));
   if (opts.preliminary && !opts.asOf) {
-    const drafts = await db.prepare(`SELECT ${COLS} FROM (${DRAFTS}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id
-      WHERE x.rn = 1 ${opts.assetId ? "AND x.asset_id = ?1" : ""} ORDER BY x.asset_id`);
-    for (const d of (await (opts.assetId ? drafts.bind(opts.assetId) : drafts).all<Row>()).results) {
+    const drafts = db.prepare(`SELECT ${COLS} FROM (${DRAFTS}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id
+      WHERE x.rn = 1 ${only("x.asset_id", "?1")} ORDER BY x.asset_id`);
+    for (const d of (await (ids ? drafts.bind(ids) : drafts).all<Row>()).results) {
       const s = signed.get(d.asset_id);
       if (s && s.created_at >= d.created_at) continue;
       const item: Item = present(d, nets);
@@ -119,7 +123,7 @@ api.get("/rulings", async (c) => {
 });
 
 api.get("/assets/:id", async (c) => {
-  const [ruling] = await currentRulings(c.env.DB, { preliminary: c.get("preliminary"), assetId: c.req.param("id") });
+  const [ruling] = await currentRulings(c.env.DB, { preliminary: c.get("preliminary"), assetIds: [c.req.param("id")] });
   if (!ruling) return c.json({ error: "No published ruling for this asset", poweredBy: POWERED_BY }, 404);
   return c.json({ poweredBy: POWERED_BY, ruling });
 });
@@ -127,7 +131,7 @@ api.get("/assets/:id", async (c) => {
 api.get("/assets/:id/on/:date", async (c) => {
   const date = c.req.param("date");
   if (!DATE.test(date)) return c.json({ error: "date must be YYYY-MM-DD", poweredBy: POWERED_BY }, 400);
-  const [ruling] = await currentRulings(c.env.DB, { preliminary: false, assetId: c.req.param("id"), asOf: date });
+  const [ruling] = await currentRulings(c.env.DB, { preliminary: false, assetIds: [c.req.param("id")], asOf: date });
   if (!ruling) return c.json({ error: "No ruling was live on that date", poweredBy: POWERED_BY }, 404);
   return c.json({ poweredBy: POWERED_BY, on: date, ruling });
 });
@@ -148,8 +152,7 @@ api.get("/lookup", async (c) => {
   } else {
     return c.json({ error: "Give one of coingeckoId, cmcId, ticker, or network and address", poweredBy: POWERED_BY }, 400);
   }
-  const rulings: Item[] = [];
-  for (const id of ids) rulings.push(...(await currentRulings(db, { preliminary: c.get("preliminary"), assetId: id })));
+  const rulings = await currentRulings(db, { preliminary: c.get("preliminary"), assetIds: ids });
   return c.json({ poweredBy: POWERED_BY, count: rulings.length, rulings });
 });
 
@@ -177,11 +180,9 @@ api.get("/changes", async (c) => {
   const until = newest > now ? newest : now;
   const latest = new Map<string, { at: string; change: "approved" | "withdrawn" }>();
   for (const r of results) latest.set(r.asset_id, { at: r.at, change: r.change });
-  const changes = [];
-  for (const [assetId, ev] of [...latest].sort((a, b) => a[1].at.localeCompare(b[1].at))) {
-    const [ruling] = await currentRulings(db, { preliminary: false, assetId });
-    changes.push({ assetId, change: ev.change, changedAt: ev.at, ruling: ruling ?? null });
-  }
+  const records = new Map((await currentRulings(db, { preliminary: false, assetIds: [...latest.keys()] })).map((r) => [r.assetId, r]));
+  const changes = [...latest].sort((a, b) => a[1].at.localeCompare(b[1].at))
+    .map(([assetId, ev]) => ({ assetId, change: ev.change, changedAt: ev.at, ruling: records.get(assetId) ?? null }));
   return c.json({ poweredBy: POWERED_BY, since, until, count: changes.length, changes });
 });
 
