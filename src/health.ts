@@ -5,6 +5,7 @@
  */
 import { REDRAFTS_SQL } from "./routes/analyst";
 import { dubaiTime } from "./schedule";
+import { usageCheck, type Fetch } from "./usage";
 
 export type Level = "green" | "amber" | "red";
 export interface Check { id: string; label: string; level: Level; reason: string }
@@ -35,7 +36,7 @@ const ago = (iso: string, now: Date) => {
 };
 const megabytes = (n: number) => `${(n / 1_000_000).toFixed(1)} MB`;
 
-export interface HealthEnv { DB: D1Database; BACKUPS?: R2Bucket }
+export interface HealthEnv { DB: D1Database; BACKUPS?: R2Bucket; CF_ACCOUNT_ID?: string; CF_ANALYTICS_TOKEN?: string }
 
 export async function analystCheck(db: D1Database, now: Date): Promise<Check> {
   const base = { id: "analyst", label: "AI Analyst" };
@@ -106,8 +107,8 @@ export async function redraftCheck(db: D1Database, now: Date): Promise<Check> {
     reason: `${stuck.length} returned or reopened ${stuck.length === 1 ? "token has" : "tokens have"} waited over ${level === "red" ? STUCK_RED_DAYS : STUCK_AMBER_DAYS} days with no new draft: ${shown}.` };
 }
 
-/** Runs every check. Uses about 6 database queries. */
-export async function runHealth(env: HealthEnv, now = new Date(), extra: ((now: Date) => Promise<Check[]>)[] = []): Promise<Health> {
+/** Runs every check. Uses about 7 database queries and one call to Cloudflare's analytics service. */
+export async function runHealth(env: HealthEnv, now = new Date(), deps: { fetch?: Fetch } = {}): Promise<Health> {
   const { results: runs } = await env.DB.prepare(
     "SELECT id, started_at, finished_at, ok, report FROM job_runs WHERE job = 'daily' ORDER BY id DESC LIMIT 10",
   ).all<RunRow>();
@@ -120,10 +121,8 @@ export async function runHealth(env: HealthEnv, now = new Date(), extra: ((now: 
     await settle("backup", "Nightly backup", () => backupCheck(runs, env.BACKUPS, now)),
     await settle("ranking", "Market ranking", () => rankingCheck(env.DB, now)),
     await settle("redrafts", "Returned tokens", () => redraftCheck(env.DB, now)),
+    await settle("usage", "Database usage", () => usageCheck(env, now, deps.fetch)),
   ];
-  for (const fn of extra) {
-    try { checks.push(...(await fn(now))); } catch (e) { checks.push({ id: "extra", label: "Check", level: "red", reason: `A check failed: ${(e as Error).message}` }); }
-  }
   return { level: worst(checks.map((c) => c.level)), checkedAt: now.toISOString(), checks };
 }
 

@@ -19,6 +19,9 @@ export type Bindings = {
   GOOGLE_SA_JSON?: string;
   REGISTER_SHEET_ID?: string;
   REGISTER_TAB?: string;
+  /** Secrets for the database-usage check (src/usage.ts): the Cloudflare account ID and an Account Analytics Read token. */
+  CF_ACCOUNT_ID?: string;
+  CF_ANALYTICS_TOKEN?: string;
 };
 /** Cron schedules (UTC), as in wrangler.toml: the nightly job at 07:17 Dubai, the self-check at 08:47 Dubai. */
 export const DAILY_CRON = "17 3 * * *";

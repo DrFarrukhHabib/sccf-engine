@@ -162,7 +162,7 @@ export const HealthBox = ({ h }: { h: Health }) => {
         <form method="post" action="/desk/health/check"><button class="ghost">Check now</button></form>
       </div>
       {issues.length === 0
-        ? <p class="health-line">The AI Analyst, nightly job, backup, market ranking and returned tokens are all on time.</p>
+        ? <p class="health-line">The AI Analyst, nightly job, backup, market ranking and returned tokens are on time, and database usage is well within the free plan.</p>
         : <ul class="health-lines">{issues.map((c) => <li class={`h-${c.level}`}><span class="dot" aria-hidden="true"></span><b>{c.label}:</b> {c.reason}</li>)}</ul>}
       <details><summary>All checks</summary>
         <ul class="health-lines">{h.checks.map((c) => <li class={`h-${c.level}`}><span class="dot" aria-hidden="true"></span><b>{c.label}:</b> {c.reason}</li>)}</ul>
