@@ -91,7 +91,16 @@ analyst.get("/queue", async (c) => {
     )
     .bind(BATCH).all();
   const reReviews = await db
-    .prepare("SELECT id, name, ticker, class, next_review FROM assets WHERE next_review IS NOT NULL AND next_review <= date('now', '+30 days') ORDER BY next_review, id LIMIT ?")
+    .prepare(
+      // A token whose re-review draft is already waiting on the desk is left out, so it is not researched again every night.
+      `SELECT a.id, a.name, a.ticker, a.class, a.next_review FROM assets a
+       WHERE a.next_review IS NOT NULL AND a.next_review <= date('now', '+30 days')
+         AND NOT EXISTS (SELECT 1 FROM rulings d WHERE d.asset_id = a.id
+           AND NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = d.id AND s.role IN ('approved', 'standing'))
+           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = d.id AND e.type = 'Return')
+           AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = d.id))
+       ORDER BY a.next_review, a.id LIMIT ?`,
+    )
     .bind(BATCH).all();
   const unlisted = await db
     .prepare(
