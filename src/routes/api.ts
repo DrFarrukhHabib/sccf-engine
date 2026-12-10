@@ -111,7 +111,11 @@ async function sha256(text: string): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-const csvCell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+/** A CSV cell. Text a spreadsheet would run as a formula (starting with = + - @, tab or return) gets a leading apostrophe. */
+const csvCell = (v: unknown) => {
+  const text = String(v ?? "");
+  return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replace(/"/g, '""')}"`;
+};
 
 export const api = new Hono<{ Bindings: Bindings; Variables: { preliminary: boolean; clientId: string } }>();
 
