@@ -97,8 +97,18 @@ export function createDesk(opts: DeskOptions = {}) {
     if (!r) return c.notFound();
     const checks = await checksOf(db, r.id);
     let previous = null, changes = null;
-    if (r.supersedes) {
-      previous = await load(db, r.supersedes);
+    // An open draft is compared with the token's published ruling, which is what approving it would replace;
+    // otherwise (no published ruling, or a ruling already decided) with the ruling it replaced.
+    const open_ = !!(await db.prepare(`SELECT 1 FROM rulings r WHERE r.id = ? AND ${OPEN}`).bind(r.id).first());
+    const published = open_ ? await db.prepare(
+      `SELECT r.id FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved','standing')
+       WHERE r.asset_id = ? AND r.id != ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')
+       ORDER BY s.at DESC LIMIT 1`,
+    ).bind(r.asset_id, r.id).first<{ id: string }>() : null;
+    const baseId = published?.id ?? r.supersedes;
+    const basePublished = !!published;
+    if (baseId) {
+      previous = await load(db, baseId);
       if (previous) {
         const before = await checksOf(db, previous.id);
         changes = compare(
@@ -110,7 +120,7 @@ export function createDesk(opts: DeskOptions = {}) {
         ).changes;
       }
     }
-    const open = !!(await db.prepare(`SELECT 1 FROM rulings r WHERE r.id = ? AND ${OPEN}`).bind(r.id).first());
+    const open = open_;
     const questions = (await db.prepare(`${OPEN_QUESTIONS} AND (q.asset_id = ? OR q.ruling_id = ?) ORDER BY q.created_at`)
       .bind(r.asset_id, r.id).all<Record<string, any>>()).results;
     const deciding = await db.prepare("SELECT question FROM catalog_checks WHERE id = ? AND version = ?")
@@ -118,7 +128,7 @@ export function createDesk(opts: DeskOptions = {}) {
     const networks = (await db.prepare("SELECT network, address FROM network_addresses WHERE ruling_id = ? ORDER BY network, address")
       .bind(r.id).all<Record<string, string>>()).results;
     const publicText = await db.prepare("SELECT what, why, how, know, usage_line FROM public_fields WHERE ruling_id = ?").bind(r.id).first<Record<string, string | null>>();
-    return c.html(<RulingPage r={r} checks={checks} changes={changes} previous={previous} isOpen={open}
+    return c.html(<RulingPage r={r} checks={checks} changes={changes} previous={previous} previousPublished={basePublished} isOpen={open}
       questions={questions} decidingText={deciding?.question ?? null} publicText={publicText} networks={networks} published={await isPublic(db, r.id)} />);
   });
 
