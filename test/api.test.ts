@@ -175,4 +175,12 @@ describe("public API v1", () => {
     expect(later.changes.map((c: any) => [c.assetId, c.change, c.ruling?.status, c.changedAt])).toEqual([["A-5", "withdrawn", "Halal", "2026-12-20T08:00:00Z"]]);
     expect(later.until >= "2026-12-20T08:00:00Z").toBe(true);
   });
+  it("the CSV export never lets a spreadsheet run a cell as a formula", async () => {
+    await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('A-8', '=HYPERLINK(\"https://evil.example\")', '+CMD', 'UTIL')").run();
+    await ruling("C-8", "A-8", "Halal", "H1", "2026-11-01T09:00:00Z", "2026-11-01T12:00:00Z");
+    const csv = await (await get("/v1/export.csv")).text();
+    const line = csv.split("\n").find((l) => l.startsWith('"A-8"'))!;
+    expect(line).toContain(`"'=HYPERLINK(""https://evil.example"")"`);
+    expect(line).toContain(`"'+CMD"`);
+  });
 });
