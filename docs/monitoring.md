@@ -1,0 +1,42 @@
+# Monitoring
+
+The engine checks itself every day at 08:47 Dubai (04:47 UTC), 90 minutes after the nightly job, and shows the
+result at the top of the desk's **To do** tab. **Check now** reruns the checks at any time (it never sends an alert).
+Code: `src/health.ts`, `src/usage.ts`. Results are stored in `job_runs` (job `health`, newest 90 kept).
+
+| Check | Green | Amber | Red |
+|---|---|---|---|
+| AI Analyst | checked in within 26 h | 26–50 h (one run missed) | over 50 h, or never |
+| Nightly job | ran with no errors | a step failed | no run in 26 h, or did not finish |
+| Nightly backup | file in R2, at least half the previous size | under half the previous size | no backup in 26 h, file missing |
+| Market ranking | updated within 26 h, 450+ tokens | 26–50 h, or under 450 tokens | over 50 h, or none |
+| Returned tokens | none waiting over 2 days | over 2 days | over 4 days |
+| Database usage | under 60% of every limit | 60% or more of a limit, or not connected | 85% or more of a limit |
+
+If the daily check itself has not run for 26 hours, the box turns amber and says so.
+
+Free-plan limits used (Cloudflare documentation, checked 10 December 2026): 5 million rows read and 100,000 rows
+written per day for the whole account, reset at 00:00 UTC; 500 MB per database; 5 GB for the account.
+
+## Connecting database usage (one-time)
+
+The database's size needs no setup. Daily reads and writes come from Cloudflare's analytics service, which needs a
+read-only token. Never paste the token into a chat or a file; it goes only into the Cloudflare dashboard.
+
+1. **Copy your account ID.** In the Cloudflare dashboard, open **Workers & Pages**. The **Account ID** is shown on the
+   right-hand side; click it to copy.
+2. **Create the token.** Click your profile icon (top right) → **My Profile** → **API Tokens** → **Create Token** →
+   **Create Custom Token** (Get started).
+   - Token name: `Najm engine usage (read-only)`
+   - Permissions: **Account** · **Account Analytics** · **Read** (only this one line)
+   - Account Resources: **Include** · your account
+   - Leave the rest as it is → **Continue to summary** → **Create Token**. Copy the token; it is shown only once.
+3. **Save both as secrets of the engine.** **Workers & Pages** → **sccf-engine** → **Settings** →
+   **Variables and Secrets** → **Add**:
+   - Type **Secret**, name `CF_ANALYTICS_TOKEN`, value: the token → **Deploy**.
+   - Again **Add**: type **Secret**, name `CF_ACCOUNT_ID`, value: the account ID → **Deploy**.
+   Use type *Secret* for both: plain variables added in the dashboard are removed by the next automatic deploy.
+4. Open the desk and press **Check now**. The "Database usage" line should show the day's reads and writes.
+
+If the line says "Could not read daily reads and writes from Cloudflare", the token's permission or the account ID
+is wrong; create a new token as in step 2 and replace the secret.

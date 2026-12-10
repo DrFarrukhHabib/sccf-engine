@@ -4,7 +4,7 @@
 
 - Engine: https://sccf-engine.doctorfarrukhhabib.workers.dev (health check: `/health`)
 - Cloudflare: Worker `sccf-engine`, D1 database `sccf`, R2 bucket `sccf-backups`, daily job at 03:17 UTC (re-reviews, ranking, Asset Register sync, backup; every run is recorded in `job_runs`, newest 90 kept; rankings older than the newest 14 nights are deleted).
-- Daily self-check at 04:47 UTC (08:47 Dubai), `src/health.ts`: AI Analyst check-in, nightly job, backup, market ranking, returned tokens. Result on the desk's To do tab ("Check now" reruns it); stored in `job_runs` as job `health`.
+- Daily self-check at 04:47 UTC (08:47 Dubai), `src/health.ts`: AI Analyst check-in, nightly job, backup, market ranking, returned tokens, database usage against the free-plan limits (guide: `docs/monitoring.md`). Result on the desk's To do tab ("Check now" reruns it); stored in `job_runs` as job `health`.
 - Deploys: every merge to `main` deploys automatically (deploy command `npm run deploy:cf`).
 
 Setup status (see `docs/switch-over.md`): database, catalog, backups, the CoinMarketCap key, Cloudflare Access for the desk, and the migration from the Review Desk (21 November 2026: 165 assets, 85 approved rulings, 9 drafts) are done. Still to do: the analyst key, a restore test, and the pilot.

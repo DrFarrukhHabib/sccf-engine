@@ -96,7 +96,7 @@ describe("the whole check", () => {
     expect(worst(["green", "amber", "green"])).toBe("amber");
     expect(worst(["amber", "red"])).toBe("red");
     const h = await runHealth({ DB: db, BACKUPS: env.BACKUPS }, NOW);
-    expect(h.checks.map((c) => c.id)).toEqual(["analyst", "job", "backup", "ranking", "redrafts"]);
+    expect(h.checks.map((c) => c.id)).toEqual(["analyst", "job", "backup", "ranking", "redrafts", "usage"]);
     expect(h.level).toBe("red");
     await saveHealth(db, h);
     expect(await latestHealth(db)).toEqual(h);
@@ -112,7 +112,8 @@ describe("the whole check", () => {
     await db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('analyst_seen', ?)").bind(hoursAgo(6)).run();
     const listings = Array.from({ length: 500 }, (_, i) => ({ id: i + 1, symbol: `T${i}`, name: `T${i}`, cmc_rank: i + 1 }));
     await runDaily({ DB: db, BACKUPS: env.BACKUPS } as any, { listings: async () => listings, writeRegister: async () => {} });
-    const h = await runHealth({ DB: db, BACKUPS: env.BACKUPS }, new Date(Date.now() + 90 * 60_000));
+    const quiet = async () => Response.json({ data: { viewer: { accounts: [{ d1AnalyticsAdaptiveGroups: [{ sum: { rowsRead: 40_000, rowsWritten: 900 }, dimensions: { date: "2026-12-09" } }], d1StorageAdaptiveGroups: [] }] } } });
+    const h = await runHealth({ DB: db, BACKUPS: env.BACKUPS, CF_ACCOUNT_ID: "acct", CF_ANALYTICS_TOKEN: "tok" }, new Date(Date.now() + 90 * 60_000), { fetch: quiet });
     expect(h.checks.filter((c) => c.level !== "green")).toEqual([]);
     expect(h.level).toBe("green");
   });
@@ -130,7 +131,7 @@ describe("the whole check", () => {
       { waitUntil: (p: Promise<unknown>) => waits.push(p), passThroughOnException() {} } as unknown as ExecutionContext);
     await Promise.all(waits);
     const saved = await latestHealth(db);
-    expect(saved?.checks).toHaveLength(5);
+    expect(saved?.checks).toHaveLength(6);
     const daily = await db.prepare("SELECT COUNT(*) AS n FROM job_runs WHERE job = 'daily'").first<{ n: number }>();
     expect(daily?.n).toBe(0);
   });
