@@ -20,7 +20,7 @@ async function draft(assetId: string, over: Record<string, unknown> = {}) {
   const answers = (over.answers as Record<string, string>) ?? UNCHANGED;
   const evidence = Object.fromEntries(Object.keys(answers).map((id) => [id, { evidence: `x ${id}`, sourceUrl: `https://example.org/${id}`, accessedAt: "2026-12-01" }]));
   const res = await app.request("/analyst/drafts", { method: "POST", headers, body: JSON.stringify({
-    assetId, section: "UTIL", confidence: "High", answers, evidence, briefing: BRIEF,
+    assetId, section: "UTIL", confidence: "High", answers, evidence, briefing: BRIEF, networks: [{ network: "Ethereum", address: "0x0000000000000000000000000000000000000001" }],
     publicFields: { what: "a storage token", why: "It pays for a real service.", how: "Use it in permissible activities." }, ...over }) }, env);
   expect(res.status).toBe(201);
   return (await res.json()) as any;

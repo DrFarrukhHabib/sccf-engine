@@ -18,7 +18,7 @@ const BRIEF = {
 const draft = (over: Record<string, unknown> = {}) => {
   const answers = (over.answers as Record<string, string>) ?? { ...ZERO_OK, "UTIL-1": "no", "UTIL-2": "no", "UTIL-OUT": "no" };
   const evidence = Object.fromEntries(Object.keys(answers).map((id) => [id, { evidence: `x ${id}`, sourceUrl: `https://example.org/${id}`, accessedAt: "2026-12-01" }]));
-  return post("/analyst/drafts", { assetId: "DC-1", section: "UTIL", confidence: "High", answers, evidence, briefing: BRIEF,
+  return post("/analyst/drafts", { assetId: "DC-1", section: "UTIL", confidence: "High", answers, evidence, briefing: BRIEF, networks: [{ network: "Ethereum", address: "0x0000000000000000000000000000000000000001" }],
     publicFields: { what: "a storage token", why: "It pays for a real service.", how: "Use it in permissible activities." }, ...over });
 };
 const error = async (res: Response) => ((await res.json()) as any).error as string;

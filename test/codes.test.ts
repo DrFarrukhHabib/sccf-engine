@@ -19,7 +19,7 @@ const indexDraft = (codes: unknown) => {
   const evidence = Object.fromEntries(Object.keys(answers).map((id) => [id, { evidence: `x ${id}`, sourceUrl: `https://example.org/${id}`, accessedAt: "2026-12-01" }]));
   return app.request("/analyst/drafts", {
     method: "POST", headers: { Authorization: "Bearer test-analyst-key", "Content-Type": "application/json" },
-    body: JSON.stringify({ assetId: "CD-1", section: "INDEX", confidence: "High", answers, evidence, codes, briefing: BRIEF,
+    body: JSON.stringify({ assetId: "CD-1", section: "INDEX", confidence: "High", answers, evidence, codes, briefing: BRIEF, networks: [{ network: "Ethereum", address: "0x0000000000000000000000000000000000000001" }],
       publicFields: { what: "a basket token", why: "Its components are all compliant.", how: "Use it in permissible activities." } }),
   }, env);
 };
