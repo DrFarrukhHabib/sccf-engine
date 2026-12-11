@@ -44,7 +44,7 @@ npx wrangler d1 execute sccf --remote --file migrate.sql
 
 ## 6. Restore test
 
-Wait for (or trigger) the daily job, download the newest file in `sccf-backups/exports/`, restore it into a scratch D1 database with `restoreExport`, and compare row counts.
+See `docs/restore.md`: the `restore-test` workflow restores a nightly backup into the spare database `sccf-restore-test` (migrations only), compares every table and row, and deletes it. Runs monthly and on demand.
 
 ## 7. Pilot and gate
 
