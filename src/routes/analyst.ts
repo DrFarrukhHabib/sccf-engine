@@ -220,6 +220,20 @@ analyst.post("/drafts", async (c) => {
   }
   if (b.underlyingAssetId && b.underlyingAssetId === b.assetId) return c.json(fail("underlyingAssetId must name another token"), 422);
   if (b.networks !== undefined && !Array.isArray(b.networks)) return c.json(fail("networks must be a list: [{network, address}]"), 422);
+
+  // No duplicate rulings in one run: a token drafted and auto-confirmed under standing approval in the last 2 hours
+  // is not drafted again, unless the new draft names that ruling as the one it replaces, or the Scholar returned it,
+  // reopened it or answered a question on it since. (A second draft naming nothing, or an older ruling, is the
+  // duplicate: e.g. the same token reached from the batch and again from the backfill list in one run.)
+  const recent = await db.prepare(
+    `SELECT r.id FROM rulings r WHERE r.asset_id = ? AND r.created_at > ?
+       AND EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = r.id AND s.role = 'standing')
+       AND NOT EXISTS (SELECT 1 FROM events e WHERE e.asset_id = r.asset_id AND e.type = 'Return' AND e.at > r.created_at)
+       AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.asset_id = r.asset_id AND q.answered_at > r.created_at)
+     ORDER BY r.created_at DESC LIMIT 1`,
+  ).bind(b.assetId, new Date(Date.now() - 2 * 3600_000).toISOString()).first<{ id: string }>();
+  if (recent && b.supersedes !== recent.id)
+    return c.json(fail(`${b.assetId} was already drafted and confirmed in this run (ruling ${recent.id}); do not draft it again in this run. Move on to the next token.`), 409);
   if (b.rewards !== undefined && !Array.isArray(b.rewards)) return c.json(fail("rewards must be a list: [{section, answers}]"), 422);
 
   if (b.supersedes) {
@@ -296,6 +310,8 @@ analyst.post("/drafts", async (c) => {
   // The ruling report link is shown on the Scholar's Desk: only a plain web address, never a script link.
   if (b.cardUrl !== undefined && b.cardUrl !== null && (typeof b.cardUrl !== "string" || !/^https:\/\/[^\s"'<>]+$/i.test(b.cardUrl.trim())))
     return c.json(fail("cardUrl must be a web address starting with https://"), 422);
+  if (!Array.isArray(b.networks) || b.networks.length === 0)
+    return c.json(fail("networks is required: list the token's chains and contract addresses; a native coin gives its chain with address 'native'"), 422);
   for (const n of b.networks ?? [])
     if (!n?.network?.trim() || !n?.address?.trim()) return c.json(fail("Each network needs a network name and an address"), 422);
 

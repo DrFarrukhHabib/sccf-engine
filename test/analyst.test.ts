@@ -25,7 +25,8 @@ const sourced = (b: any) => {
   const evidence = { ...(b.evidence ?? {}) };
   for (const id of Object.keys(answers))
     if (!evidence[id]) evidence[id] = { evidence: `Checked for ${id}`, sourceUrl: `https://example.org/${id}`, accessedAt: "2026-11-25" };
-  return { ...b, evidence, briefing: b.briefing === undefined ? SAMPLE_BRIEFING : b.briefing };
+  return { ...b, evidence, briefing: b.briefing === undefined ? SAMPLE_BRIEFING : b.briefing,
+    networks: b.networks === undefined ? [{ network: "Ethereum", address: "0x0000000000000000000000000000000000000001" }] : b.networks };
 };
 const post = (path: string, body: any) => rawPost(path, path === "/analyst/drafts" ? sourced(body) : body);
 
@@ -507,5 +508,39 @@ describe("AI Analyst check-in and answers", () => {
     ]);
     const answers = (await (await call("/analyst/answers")).json()) as any[];
     expect(answers.find((a) => a.id === "Q-NAME")).toMatchObject({ asset_id: "SCCF-0993", name: "LEO Token", ticker: "LEO" });
+  });
+});
+
+describe("no duplicate rulings, and every draft names the token's networks", () => {
+  it("refuses a second draft of a token already drafted and auto-confirmed in this run, naming the first", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class, old_status, old_code) VALUES ('SCCF-0995', 'Curve-like', 'CRVX', 'FIAT', 'Halal', 'H2')").run();
+    const first = await post("/analyst/drafts", { ...usdcDraft, assetId: "SCCF-0995" });
+    expect(first.status).toBe(201);
+    const { rulingId } = (await first.json()) as any;
+    await db.prepare("INSERT INTO signatures (ruling_id, role, by_whom, at) VALUES (?, 'standing', 'standing', ?)").bind(rulingId, new Date().toISOString()).run();
+    const again = await post("/analyst/drafts", { ...usdcDraft, assetId: "SCCF-0995" });
+    expect(again.status).toBe(409);
+    expect(((await again.json()) as any).error).toContain(rulingId);
+    const n = await db.prepare("SELECT COUNT(*) AS n FROM rulings WHERE asset_id = 'SCCF-0995'").first<{ n: number }>();
+    expect(n!.n).toBe(1);
+    // Naming the just-confirmed ruling as the one replaced is a deliberate re-review, not a duplicate.
+    expect((await post("/analyst/drafts", { ...usdcDraft, assetId: "SCCF-0995", supersedes: rulingId })).status).toBe(201);
+  });
+
+  it("still accepts a redraft when the Scholar reopened or returned the token after that draft", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class) VALUES ('SCCF-0996', 'Reopened-like', 'RPX', 'FIAT')").run();
+    const { rulingId } = (await (await post("/analyst/drafts", { ...usdcDraft, assetId: "SCCF-0996" })).json()) as any;
+    await db.prepare("INSERT INTO signatures (ruling_id, role, by_whom, at) VALUES (?, 'approved', 'Scholar', ?)").bind(rulingId, new Date().toISOString()).run();
+    await db.prepare("INSERT INTO questions (id, asset_id, ruling_id, question, answer, answered_at, applied) VALUES ('Q-RPX', 'SCCF-0996', ?, 'Reopened by the Scholar: redraft this token following the answer.', 'Check again.', ?, 0)")
+      .bind(rulingId, new Date(Date.now() + 1000).toISOString()).run();
+    expect((await post("/analyst/drafts", { ...usdcDraft, assetId: "SCCF-0996", supersedes: rulingId })).status).toBe(201);
+  });
+
+  it("refuses a draft with no networks; a native coin gives its chain with address 'native'", async () => {
+    const none = await rawPost("/analyst/drafts", { ...sourced({ ...usdcDraft, assetId: "SCCF-0201" }), networks: [] });
+    expect(none.status).toBe(422);
+    expect(((await none.json()) as any).error).toMatch(/networks/);
+    const missing = { ...sourced({ ...usdcDraft, assetId: "SCCF-0201" }) }; delete missing.networks;
+    expect((await rawPost("/analyst/drafts", missing)).status).toBe(422);
   });
 });

@@ -56,7 +56,7 @@ Re-reviews in `reReviews` come after the batch, up to 15 per run. The wave is fr
 
 ## One review
 
-1. **Identity.** Confirm the token: name, ticker, an official or recognised source, and its chains and contract addresses from the official docs or a block explorer. Submit them as a list, even with one chain: `"networks": [{"network": "Ethereum", "address": "0x…"}, {"network": "Solana", "address": "…"}]`; clients use them to find the token. A native coin with no contract gives its chain with address `native`.
+1. **Identity.** Confirm the token: name, ticker, an official or recognised source, and its chains and contract addresses from the official docs or a block explorer. Submit them as a list, even with one chain: `"networks": [{"network": "Ethereum", "address": "0x…"}, {"network": "Solana", "address": "…"}]`; clients use them to find the token. A native coin with no contract gives its chain with address `native`. `networks` is required on every draft: a draft without it is refused.
 2. **Class.** Pick the catalog section for what the token gives its holder (FIAT, CRYPTO, GOLD, NATIVE, WRAP, LST, EXCH, RWA, LAUNCH, DM, UTIL, GAME, FAN, SOCIAL, NFT, DEBT, INS, INDEX, MEME, STOCK). Wrapped or bridged copies start at ZERO-2 and are ruled through WRAP.
 3. **Answer every check** from `GET /catalog?section=ZERO,<KEY>`: ZERO-1 to ZERO-4 first, then the class section in its order. Put the ZERO answers in the same `answers` object; the engine refuses a draft without them, and ZERO alone can decide the outcome (Doubtful D1, Haram R7) or send it to WRAP. Answer with `yes`, `no` or `not_found`. Never guess: a fact you could not find is `not_found`. Fraud checks (OUT, FIAT-4) count only proven findings by regulators or courts.
 4. **Evidence.** Give `{evidence, sourceUrl, accessedAt}` for every answer you researched. The engine refuses a draft that breaks the research standard below.
@@ -70,7 +70,7 @@ Re-reviews in `reReviews` come after the batch, up to 15 per run. The wave is fr
    - `uncertain`: what you could not confirm, one sentence each (an empty list if nothing).
    - `reasoning`: two or three sentences on how the table's questions lead to this result, naming the deciding question in plain words.
    Example: `"briefing": {"project": "…", "token": "…", "findings": ["…", "…"], "uncertain": [], "reasoning": "…"}`. The engine refuses a draft without it.
-9. **Submit** `POST /drafts` with `{assetId, section, answers, evidence, rewards, codes, confidence, publicFields, briefing, networks, cardUrl, supersedes}` (`supersedes` = the earlier ruling id for a re-review).
+9. **Submit** `POST /drafts` with `{assetId, section, answers, evidence, rewards, codes, confidence, publicFields, briefing, networks, cardUrl, supersedes}` (`supersedes` = the earlier ruling id for a re-review). If the engine answers 409 ("already drafted and confirmed in this run"), that token is done: do not resubmit it, move on. This happens when the same token is on both the batch and the backfill list.
 
 If the engine answers `422` because the table routes elsewhere (for example FIAT-2 to CRYPTO), submit the routed table. If it says no status could be derived, raise a question.
 
