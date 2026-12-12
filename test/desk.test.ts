@@ -718,3 +718,15 @@ describe("engine status box on the To do tab", () => {
     expect(res.status).toBe(403);
   });
 });
+
+describe("the desk can send a test alert email", () => {
+  it("shows a 'Send a test email' button and reports the result after sending", async () => {
+    const html = await (await desk("/desk/queue")).text();
+    expect(html).toContain('action="/desk/alert/test"');
+    const res = await desk("/desk/alert/test", form({}));
+    expect(res.status).toBe(303);
+    expect(res.headers.get("Location")).toMatch(/^\/desk\/queue\?alert=skipped/);
+    const after = await (await desk("/desk/queue?alert=skipped")).text();
+    expect(after).toContain("Test email not sent");
+  });
+});

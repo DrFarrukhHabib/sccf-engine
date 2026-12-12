@@ -151,7 +151,7 @@ const WavePanel = ({ progress, fastLane, asked }: { progress: WaveProgress | nul
 const LEVEL_TEXT = { green: "All is well", amber: "Needs a look", red: "Something is wrong" } as const;
 
 /** The engine's own daily self-check, at the top of the To do tab: one line when green, one line per amber or red check otherwise. */
-export const HealthBox = ({ h }: { h: Health }) => {
+export const HealthBox = ({ h, alertTest = null }: { h: Health; alertTest?: { kind: string; why: string } | null }) => {
   const issues = h.checks.filter((c) => c.level !== "green");
   return (
     <div class={`health h-${h.level}`} id="health">
@@ -160,7 +160,11 @@ export const HealthBox = ({ h }: { h: Health }) => {
         <b>Engine status: {LEVEL_TEXT[h.level]}</b>
         <span class="muted">Checked {dubaiTime(h.checkedAt)} (Dubai)</span>
         <form method="post" action="/desk/health/check"><button class="ghost">Check now</button></form>
+        <form method="post" action="/desk/alert/test"><button class="ghost" title="Sends one email through Brevo to confirm red alerts will reach you">Send a test email</button></form>
       </div>
+      {alertTest && (alertTest.kind === "sent"
+        ? <p class="health-line">Test email sent. Check your inbox (and spam folder).</p>
+        : <p class="health-line flag">Test email not sent: {alertTest.kind === "skipped" ? "the Brevo key or sender address is not set in Cloudflare yet." : `Brevo refused it (${alertTest.why}).`}</p>)}
       {issues.length === 0
         ? <p class="health-line">The AI Analyst, nightly job, backup, market ranking and returned tokens are on time, and database usage is well within the free plan.</p>
         : <ul class="health-lines">{issues.map((c) => <li class={`h-${c.level}`}><span class="dot" aria-hidden="true"></span><b>{c.label}:</b> {c.reason}</li>)}</ul>}
@@ -171,9 +175,9 @@ export const HealthBox = ({ h }: { h: Health }) => {
   );
 };
 
-export const QueuePage = ({ drafts, returned, questions, approved, eligible: _eligible, progress = null, fastLane = 0, asked = [], analystSeen = null, health = null }: {
+export const QueuePage = ({ drafts, returned, questions, approved, eligible: _eligible, progress = null, fastLane = 0, asked = [], analystSeen = null, health = null, alertTest = null }: {
   drafts: Row[]; returned: Row[]; questions: Row[]; approved: number; eligible: number;
-  progress?: WaveProgress | null; fastLane?: number; asked?: Row[]; analystSeen?: string | null; health?: Health | null;
+  progress?: WaveProgress | null; fastLane?: number; asked?: Row[]; analystSeen?: string | null; health?: Health | null; alertTest?: { kind: string; why: string } | null;
 }) => {
   const waiting = drafts.filter((r) => r.pending_at);
   const ready = drafts.filter((r) => !r.pending_at);
@@ -183,7 +187,7 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible: _el
   const marked = same.filter(oneClick);
   return (
     <Layout title="To do" active="/desk/queue">
-      {health && <HealthBox h={health} />}
+      {health && <HealthBox h={health} alertTest={alertTest} />}
       <div class="tiles">
         <a class="tile" href="#questions" style="--c:var(--q)"><b>{questions.length}</b><span>Questions waiting</span></a>
         <a class="tile" href="#changed" style="--c:var(--chg)"><b>{changed.length}</b><span>Drafts changed or new</span></a>
