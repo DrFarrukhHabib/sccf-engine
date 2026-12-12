@@ -1,4 +1,5 @@
 import { asShown, latestHealth, runHealth, saveHealth } from "../health";
+import { sendAlert } from "../alert";
 import { Hono } from "hono";
 import { certsProvider, verifyAccess, type AccessConfig, type KeyProvider } from "../auth/access";
 import { hashKey, newKey } from "../auth/keys";
@@ -75,13 +76,23 @@ export function createDesk(opts: DeskOptions = {}) {
     const asked = await db.prepare("SELECT id, text, at FROM requests WHERE type = 'scholar-token' AND status = 'open' ORDER BY at").all();
     return c.html(<QueuePage drafts={drafts.results} returned={returned.results} questions={questions.results}
       approved={approved?.n ?? 0} eligible={eligible?.n ?? 0} progress={progress} fastLane={lane} asked={asked.results}
-      analystSeen={seenRow?.value ?? null} health={asShown(await latestHealth(db))} />);
+      analystSeen={seenRow?.value ?? null} health={asShown(await latestHealth(db))}
+      alertTest={c.req.query("alert") ? { kind: c.req.query("alert")!, why: c.req.query("why") ?? "" } : null} />);
   });
 
   // Reruns the daily self-check now and saves it; never sends an alert.
   desk.post("/health/check", async (c) => {
     await saveHealth(c.env.DB, await runHealth(c.env));
     return c.redirect("/desk/queue", 303);
+  });
+
+  // Sends one test email through Brevo so the Scholar can confirm the alert works.
+  desk.post("/alert/test", async (c) => {
+    const result = await sendAlert(c.env, { subject: "Najm Screener: test alert",
+      text: "This is a test of the engine's alert email. If you can read this, alerts will reach you." });
+    const [kind, ...rest] = result.split(":");
+    const q = new URLSearchParams({ alert: kind, ...(rest.length ? { why: rest.join(":").trim().slice(0, 160) } : {}) });
+    return c.redirect(`/desk/queue?${q}#health`, 303);
   });
 
   desk.post("/approve-matching", async (c) => {

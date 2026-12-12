@@ -3,7 +3,8 @@ import { analyst } from "./routes/analyst";
 import { createDesk } from "./routes/desk";
 import { api } from "./routes/api";
 import { runDaily } from "./jobs/daily";
-import { publicStatus, recentHealth, runHealth, saveHealth } from "./health";
+import { publicStatus, recentHealth } from "./health";
+import { healthAndAlert } from "./alert";
 
 export type Bindings = {
   DB: D1Database;
@@ -22,13 +23,17 @@ export type Bindings = {
   /** Secrets for the database-usage check (src/usage.ts): the Cloudflare account ID and an Account Analytics Read token. */
   CF_ACCOUNT_ID?: string;
   CF_ANALYTICS_TOKEN?: string;
+  /** Alert email through Brevo (src/alert.ts): API key (secret), a sender verified in Brevo, optional recipient. */
+  BREVO_API_KEY?: string;
+  ALERT_FROM?: string;
+  ALERT_TO?: string;
 };
 /** Cron schedules (UTC), as in wrangler.toml: the nightly job at 07:17 Dubai, the self-check at 08:47 Dubai. */
 export const DAILY_CRON = "17 3 * * *";
 export const HEALTH_CRON = "47 4 * * *";
 export const app = new Hono<{ Bindings: Bindings }>();
 app.get("/health", (c) => c.json({ ok: true }));
-// The engine's daily self-check, levels only (the desk shows the reasons). Read by the email alert task.
+// The engine's daily self-check, levels only (the desk shows the reasons).
 app.get("/health/status", async (c) => {
   c.header("Cache-Control", "no-store");
   return c.json(publicStatus(await recentHealth(c.env.DB)));
@@ -40,7 +45,7 @@ export default {
   fetch: app.fetch,
   async scheduled(event: ScheduledController, env: Bindings, ctx: ExecutionContext) {
     if (event.cron === HEALTH_CRON) {
-      ctx.waitUntil(runHealth(env).then(async (h) => { await saveHealth(env.DB, h); console.log(JSON.stringify({ job: "health", level: h.level })); }));
+      ctx.waitUntil(healthAndAlert(env).then((h) => console.log(JSON.stringify({ job: "health", level: h.level, alert: h.alert ?? "none" }))));
       return;
     }
     ctx.waitUntil(runDaily(env).then((r) => console.log(JSON.stringify({ job: "daily", ...r }))));
