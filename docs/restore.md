@@ -64,7 +64,7 @@ reset. To run it by hand:
 2. Fill in, or leave as they are:
    - **Backup day**: e.g. `2026-12-11`. Empty means the newest backup from today or yesterday (UTC).
    - **Keep the spare database afterwards**: leave unticked, unless you want to look at it in the Cloudflare dashboard.
-   - **max_writes**: leave `40000`.
+   - **max_writes**: leave `60000`. A run uses about 2.8 writes per backup row (49,000 for the 17,777 rows on 17 December 2026); the engine itself uses under 10,000 a day, so 60,000 leaves a safe margin within the account's 100,000.
 3. **Run workflow**. It takes a few minutes. Open the run and scroll to its **Summary**.
 
 **Passed** means: every table in the database is in the backup; every table has the same number of rows; every row is
@@ -79,7 +79,7 @@ are not shown there as approved.
 | --- | --- |
 | The secrets … are not set | Do 1a and 1b. |
 | No backup found in exports/… | The nightly backup did not run. The desk's status box should already show it red. Run again with an older **Backup day**, and tell Claude. |
-| Stopped before importing: about N writes … | The backup has outgrown the 40,000 limit. Run again just after 00:00 UTC with a higher **max_writes** (the account has 100,000 writes a day, shared with the engine), and tell Claude. |
+| Stopped before importing: about N writes … | The backup has outgrown the 60,000 limit. Run again just after 00:00 UTC with a higher **max_writes** (the account has 100,000 writes a day, shared with the engine), and tell Claude. |
 | Any table with **NO** in the Match column | The backup does not restore completely. Tell Claude at once; do not rely on the backups until fixed. |
 | Could not delete the spare database | Delete it by hand: Cloudflare dashboard → **Storage & databases** → **D1 SQL database** → `sccf-restore-test` → **Settings** → **Delete**. Check the name: never delete `sccf`. |
 

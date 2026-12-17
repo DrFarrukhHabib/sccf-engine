@@ -18,7 +18,7 @@ on:
       max_writes:
         description: "Stop before importing if the import would use more writes than this (free plan: 100,000 a day)"
         required: false
-        default: "40000"
+        default: "60000"
   schedule:
     # Monthly, 00:37 UTC on the 2nd (04:37 Dubai): just after the free plan's daily limits reset,
     # restoring the backup made the night before.
@@ -49,5 +49,5 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           BACKUP_DATE: ${{ inputs.backup_date }}
           KEEP_DATABASE: ${{ inputs.keep_database }}
-          MAX_WRITES: ${{ inputs.max_writes || '40000' }}
+          MAX_WRITES: ${{ inputs.max_writes || '60000' }}
         run: npx tsx scripts/restore-test.ts
