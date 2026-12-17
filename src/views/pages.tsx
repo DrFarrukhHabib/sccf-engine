@@ -352,10 +352,13 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
             <tr><td>Why this ruling</td><td>{publicText.why ?? <span class="flag">Missing</span>}</td></tr>
             <tr><td>How to use it</td><td>{publicText.how ?? <span class="flag">Missing</span>}</td></tr>
             <tr><td>Things to know</td><td>{publicText.know ?? <span class="muted">None</span>}</td></tr>
+            {(r.status === "Check the company" || publicText.company_name) && <tr><td>The company</td><td>{publicText.company_name
+              ? <>{publicText.company_name} · {publicText.company_ticker} · {publicText.company_exchange}</>
+              : <span class="flag">Missing</span>}</td></tr>}
             <tr id="networks"><td>Chains and addresses</td><td>{networks.length
               ? networks.map((n) => { const id = chainIdFor(n.network); return <div><b>{n.network}</b>{id !== null && <span class="muted"> (chainId {id})</span>} <code>{n.address}</code></div>; })
               : <span class="muted">None given with this draft</span>}
-              <br /><span class="muted">Not yet checked on-chain.</span></td></tr>
+              <br /><span class="muted">Found in research; the protocol checks addresses on-chain.</span></td></tr>
           </tbody>
         </table>
       </Section>
