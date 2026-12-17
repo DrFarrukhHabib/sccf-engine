@@ -30,7 +30,7 @@ Every endpoint returns rulings in this one shape, the same for every client. Sho
   "name": "USD Coin",
   "ticker": "USDC",
   "coingeckoId": "usd-coin",
-  "networks": [{ "network": "Ethereum", "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "verified": false }],
+  "networks": [{ "network": "Ethereum", "chainId": 1, "address": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "verified": false }],
   "class": "FIAT",
   "status": "Halal",
   "usageLine": "You may hold, buy, sell and use this token. Use it only in permissible activities.",
@@ -64,7 +64,7 @@ Every endpoint returns rulings in this one shape, the same for every client. Sho
 | `assetId` | The engine's id for the token (`SCCF-####`). Stable; use it as your key. |
 | `name`, `ticker` | Display name and ticker. Tickers are not unique across all tokens. |
 | `coingeckoId` | CoinGecko id, when known. |
-| `networks` | Chains and contract addresses given with this ruling (`address` is `native` for a chain's own coin). May be empty for older records. `verified` is `false` until the address has been checked on-chain: do not use an unverified address to decide whether a swap is allowed. |
+| `networks` | Chains and contract addresses given with this ruling (`address` is `native` for a chain's own coin). May be empty for older records. `chainId` is the EIP-155 chain id for the six swap chains (1 Ethereum, 10 Optimism, 56 BNB Chain, 137 Polygon PoS, 8453 Base, 42161 Arbitrum One) and `null` for every other network; on those six chains a contract address is given in lowercase. `verified` is `false`: these addresses were found during research and are not checked on-chain by the Screener. Use them only as a cross-check; never use them alone to decide whether a swap is allowed. |
 | `class` | The SCCF category that ruled it (e.g. `FIAT` stablecoin, `NATIVE` chain coin, `EXCH` exchange or governance token, `UTIL` utility, `MEME`). |
 | `status` | One of `Halal`, `Doubtful`, `Haram`, `Haram: not an asset`, `Check the company` (tokenized shares: screen the company). |
 | `usageLine` | One-line instruction for the user. Show it with the status. |
@@ -109,6 +109,7 @@ Find a token the way your app knows it. Give exactly one of:
 - `cmcId=3408` (CoinMarketCap id)
 - `ticker=USDC` (may return several tokens)
 - `network=Ethereum&address=0xA0b8…` (both required; not case-sensitive)
+- `chainId=1&address=0xA0b8…` (both required; `chainId` must be one of the six swap chains above; the address is not case-sensitive)
 ```
 GET /v1/lookup?network=Ethereum&address=0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48
 → { "poweredBy": "Najm Screener", "count": 1, "rulings": [ …record… ] }

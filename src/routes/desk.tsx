@@ -9,8 +9,9 @@ import { compare } from "../review/compare";
 import type { Bindings } from "../index";
 import { fastLane, freezeWave, waveProgress } from "../waves";
 import { weeklyReport } from "../report";
-import { CardPage, KeysPage, LibraryPage, QuestionsPage, QueuePage, RulebookPage, RulesPage, RulingPage } from "../views/pages";
+import { CardPage, KeysPage, LibraryPage, NetworksPage, QuestionsPage, QueuePage, RulebookPage, RulesPage, RulingPage } from "../views/pages";
 import { loadCatalog } from "../catalog/load";
+import { chainIdFor } from "../chains";
 
 export interface DeskOptions {
   config?: (env: Bindings) => AccessConfig;
@@ -225,6 +226,15 @@ export function createDesk(opts: DeskOptions = {}) {
        ORDER BY a.id`,
     ).all();
     return c.html(<LibraryPage rows={results} />);
+  });
+
+  // Every network name the AI Analyst has given, with the swap chain it maps to (token identity, PR 1).
+  desk.get("/networks", async (c) => {
+    const { results } = await c.env.DB.prepare(
+      `SELECT network, COUNT(*) AS entries, COUNT(DISTINCT asset_id) AS tokens FROM network_addresses
+       GROUP BY network ORDER BY entries DESC, network`,
+    ).all<{ network: string; entries: number; tokens: number }>();
+    return c.html(<NetworksPage rows={results.map((r) => ({ ...r, chainId: chainIdFor(r.network) }))} />);
   });
 
   const clients = async (db: D1Database) =>

@@ -103,7 +103,7 @@ describe("public API v1", () => {
     const r = ((await (await get("/v1/assets/A-1")).json()) as any).ruling;
     expect(r).toMatchObject({
       recordVersion: "1", rulingId: "U-2", assetId: "A-1", name: "USD Coin", ticker: "USDC", coingeckoId: "usd-coin",
-      networks: [{ network: "Ethereum", address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" }],
+      networks: [{ network: "Ethereum", address: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", chainId: 1 }],
       status: "Doubtful", usageLine: "Use it only in permissible activities.",
       summary: { whatItIs: "a dollar stablecoin", why: "It pays holders nothing.", howToUse: "Exchange it on the spot.", thingsToKnow: "No concerns found." },
       approvedAt: "2026-12-10", updatedAt: "2026-12-10T12:00:00Z",
