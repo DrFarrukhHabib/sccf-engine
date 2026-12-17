@@ -150,6 +150,8 @@ interface DraftBody {
   underlyingAssetId?: string;
   /** WRAP-4: the added feature's own table (yield through LST, rewards through REWARD). */
   feature?: { section: string; answers: Record<string, Answer>; codes?: Record<string, Code> };
+  /** Tokenized shares ruled "Check the company": the company behind the token, so users can screen it themselves. */
+  company?: { name?: string; stockTicker?: string; exchange?: string };
   /** A plain-language report for the Scholar, in full sentences. Internal only. */
   briefing?: { project?: string; token?: string; findings?: string[]; uncertain?: string[]; reasoning?: string } | null;
 }
@@ -333,6 +335,16 @@ analyst.post("/drafts", async (c) => {
   const floor = await qualityFloor(db, b.assetId, answered, b.evidence ?? {});
   if (floor) return c.json(fail(floor), 422);
 
+  // "Check the company": the company is named with the ruling, so a user can look it up on a Shariah stock-screening service.
+  let company: { name: string; stockTicker: string; exchange: string } | null = null;
+  if (outcome.status === "Check the company") {
+    const f = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+    const [name, stockTicker, exchange] = [f(b.company?.name), f(b.company?.stockTicker), f(b.company?.exchange)];
+    if (!name || !stockTicker || !exchange || [name, stockTicker, exchange].some((x) => x.length > 100))
+      return c.json(fail("company is required for a \"Check the company\" result: {name, stockTicker, exchange} of the company behind the token (each at most 100 characters)"), 422);
+    company = { name, stockTicker, exchange };
+  }
+
   const now = new Date().toISOString();
   let card;
   try {
@@ -376,6 +388,8 @@ analyst.post("/drafts", async (c) => {
     ...(b.networks ?? []).map((n) =>
       db.prepare("INSERT OR IGNORE INTO network_addresses (asset_id, ruling_id, network, address, source, checked_at) VALUES (?, ?, ?, ?, 'analyst', ?)")
         .bind(b.assetId, id, n.network.trim(), n.address.trim(), now)),
+    ...(company ? [db.prepare("INSERT INTO ruling_company (ruling_id, name, stock_ticker, exchange) VALUES (?, ?, ?, ?)")
+      .bind(id, company.name, company.stockTicker, company.exchange)] : []),
     ...(underlying ? [db.prepare("INSERT INTO ruling_underlying (ruling_id, underlying_asset_id, has_feature) VALUES (?, ?, ?)")
       .bind(id, underlying.assetId, underlying.hasFeature ? 1 : 0)] : []),
   ]);

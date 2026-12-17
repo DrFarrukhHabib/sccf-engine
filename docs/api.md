@@ -67,6 +67,7 @@ Every endpoint returns rulings in this one shape, the same for every client. Sho
 | `networks` | Chains and contract addresses given with this ruling (`address` is `native` for a chain's own coin). May be empty for older records. `chainId` is the EIP-155 chain id for the six swap chains (1 Ethereum, 10 Optimism, 56 BNB Chain, 137 Polygon PoS, 8453 Base, 42161 Arbitrum One) and `null` for every other network; on those six chains a contract address is given in lowercase. `verified` is `false`: these addresses were found during research and are not checked on-chain by the Screener. Use them only as a cross-check; never use them alone to decide whether a swap is allowed. |
 | `inheritsFrom` | Present on a wrapped or bridged token that has its own record but follows its original's current ruling (for example WBTC follows Bitcoin): the original's `assetId`. Without an added feature it shows the original's status; with one, the stricter of its own and the original's. When its own approved text no longer fits, the original's texts are shown, except `whatItIs`, which stays the copy's own. If the original has no published ruling, such a copy has none either (`404`, "Not yet rated"). |
 | `copies` | Bridged and wrapped copies of this asset that a Shariah Scholar has decided on (see below). Empty when none. |
+| `company` | Only for `Check the company` (tokenized shares): `{name, stockTicker, exchange}` of the company behind the token, so the user can check it on a Shariah stock-screening service. `null` otherwise (and on older records until they are completed). |
 | `class` | The SCCF category that ruled it (e.g. `FIAT` stablecoin, `NATIVE` chain coin, `EXCH` exchange or governance token, `UTIL` utility, `MEME`). |
 | `status` | One of `Halal`, `Doubtful`, `Haram`, `Haram: not an asset`, `Check the company` (tokenized shares: screen the company). |
 | `usageLine` | One-line instruction for the user. Show it with the status. |
@@ -168,15 +169,25 @@ GET /v1/changes?since=2026-12-01T00:00:00Z
 - Keep `until` and send it as `since` next time. `until` stops a minute in the past, so a change made in the last minute arrives with the next sync. A change may occasionally arrive twice (replacing the record again is harmless); none is ever skipped.
 
 ### `/export.json` and `/export.csv`
-Every current approved ruling in one file, with `generatedAt`, a `bookmark` for your first `/changes` call, and a SHA-256 `fingerprint` of the `rulings` array (CSV: headers `X-SCCF-Date`, `X-SCCF-Bookmark`, `X-SCCF-Fingerprint`). Use the fingerprint to confirm you hold an exact copy.
+Every current approved ruling in one file, with `generatedAt`, a `bookmark` for your first `/changes` call, a SHA-256 `fingerprint` of the `rulings` array, and the same hash as `contentHash` (`sha256:<fingerprint>`) (CSV: headers `X-SCCF-Date`, `X-SCCF-Bookmark`, `X-SCCF-Fingerprint`, `X-SCCF-Content-Hash`). Use it to confirm you hold an exact copy, and record it to show which set of rulings you used.
 
 ## 4. How to stay in sync (recommended)
 
-1. **First load:** `GET /v1/export.json`. Store every record by `assetId`. Save `bookmark` as your bookmark.
+1. **First load:** `GET /v1/export.json`. Store every record by `assetId`. Save `bookmark` as your bookmark, and `contentHash` as the set you loaded.
 2. **Once a day:** `GET /v1/changes?since=<bookmark>`. For each change, replace your stored record for that `assetId` with `ruling` (or mark the token "Not yet rated" when `ruling` is `null`). Save `until` as the new bookmark.
 3. **When a user asks about a token you don't hold:** `GET /v1/lookup?…` once, then cache the answer until your next daily sync.
 
-Once a day is enough: rulings change only when the Scholar approves or withdraws one. Please do not poll more often.
+Once a day is enough: rulings and copies change only when the Scholar decides. Please do not poll more often.
+
+### If your app swaps or routes tokens
+
+The Screener gives Shariah rulings; it does not verify contract addresses. A swapping app keeps its own list of verified contracts (checked on-chain for address, decimals and liquidity) and links each entry to a Screener `assetId`. Allow a token as input, output or any step of a route only when all three hold:
+
+1. its contract is on your own verified list, on that `chainId`;
+2. that entry links to an `assetId` directly (the asset's own deployment or a chain's native coin), or through a copy listed in that asset's `copies` with `inherits: true` (a copy with `inherits: false` is a different token: link it to its own `assetId`, if it has one);
+3. that asset's current `status` is `Halal`.
+
+`Doubtful`, `Haram`, `Haram: not an asset` and `Check the company` are never swappable. The Screener's `networks` and `referenceAddresses` are a cross-check for your list: flag any entry whose address differs from them.
 
 ## 5. Limits
 
