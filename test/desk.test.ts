@@ -762,3 +762,26 @@ describe("Network names report", () => {
     expect(await (await desk("/desk/library")).text()).toContain('href="/desk/networks"');
   });
 });
+
+describe("Copies tab", () => {
+  it("shows a waiting check with what the facts point to, and records the Scholar's decision", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class) VALUES ('SCCF-0995', 'Copy Origin', 'COR', 'FIAT')").run();
+    await db.prepare("INSERT INTO copies (id, original_asset_id, name, ticker, kind, created_at) VALUES ('SCCF-0995-C01', 'SCCF-0995', 'Bridged Origin', 'COR.e', 'bridged', '2026-12-17')").run();
+    await db.prepare(`INSERT INTO copy_checks (id, copy_id, backing_held_by, backing_name, backing_verifiable, added_feature, chain_ids, addresses, summary, evidence, created_at)
+      VALUES ('CK-1', 'SCCF-0995-C01', 'custodian', 'Some Exchange', 'yes', 'no', '[56]', '[{"chainId":56,"address":"0x3333333333333333333333333333333333333333"}]',
+        'Held by an exchange.', '[{"text":"Docs","sourceUrl":"https://a.example","accessedAt":"2026-12-17"},{"text":"javascript","sourceUrl":"javascript:alert(1)","accessedAt":"2026-12-17"}]', '2026-12-17')`).run();
+    const html = await (await desk("/desk/copies")).text();
+    expect(html).toContain("Bridged Origin (COR.e)");
+    expect(html).toContain("BNB Chain");
+    expect(html).toContain("Your judgment");
+    expect(html).not.toContain('href="javascript:');
+    expect(html).not.toContain("Approve all"); // a custodial copy is never in the bulk approval
+    expect(html).toContain('href="/desk/copies"');
+    expect((await desk("/desk/copies/CK-1/decide", form({ decision: "returned" }))).status).toBe(422);
+    const res = await desk("/desk/copies/CK-1/decide", form({ decision: "inherits", note: "Proof of reserves is enough here" }));
+    expect(res.status).toBe(303);
+    const d = await db.prepare("SELECT decision, note, by_whom FROM copy_decisions WHERE check_id = 'CK-1'").first();
+    expect(d).toEqual({ decision: "inherits", note: "Proof of reserves is enough here", by_whom: CFG.email });
+    expect(await (await desk("/desk/copies")).text()).toContain("Same as the original");
+  });
+});

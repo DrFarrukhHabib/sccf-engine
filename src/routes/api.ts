@@ -3,6 +3,7 @@ import { hashKey } from "../auth/keys";
 import { footerFor, type PublicCard } from "../public/build";
 import type { Bindings } from "../index";
 import { chainIdFor, isSwapChainId, servedAddress, SWAP_CHAINS } from "../chains";
+import { servedCopies, type ServedCopy } from "../copies";
 
 const POWERED_BY = "Najm Screener";
 const DISCLAIMER = "Preliminary: prepared with AI and not yet reviewed by a Shariah Scholar; it may contain errors.";
@@ -35,6 +36,7 @@ interface Row {
 }
 interface AddressRow { asset_id: string; ruling_id: string | null; network: string; address: string; verified: number; approved: number }
 type Networks = Map<string, AddressRow[]>;
+type Copies = Map<string, ServedCopy[]>;
 /** Whether an address row came from a ruling the Scholar approved (and did not withdraw), or predates per-ruling addresses. */
 const ADDRESS_APPROVED = `(n.ruling_id IS NULL OR (
   EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = n.ruling_id AND s.role IN ('approved', 'standing'))
@@ -60,13 +62,14 @@ function addressesFor(rows: AddressRow[], rulingId: string) {
 }
 
 /** The standard ruling record, version 1: the only shape that leaves the engine. No codes, checks, trust rating or market data. */
-function present(r: Row, networks: Networks) {
+function present(r: Row, networks: Networks, copies: Copies) {
   const card = (r.card_json ? JSON.parse(r.card_json) : {}) as Partial<PublicCard>;
   const approvedAt = r.signed_at ? r.signed_at.slice(0, 10) : null;
   const lastReviewed = (r.prepared_at ?? r.created_at).slice(0, 10);
   return {
     recordVersion: RECORD_VERSION, rulingId: r.id,
-    assetId: r.asset_id, name: r.name, ticker: r.ticker, coingeckoId: r.coingecko_id, networks: addressesFor(networks.get(r.asset_id) ?? [], r.id), class: r.class,
+    assetId: r.asset_id, name: r.name, ticker: r.ticker, coingeckoId: r.coingecko_id, networks: addressesFor(networks.get(r.asset_id) ?? [], r.id),
+    copies: copies.get(r.asset_id) ?? [], class: r.class,
     status: card.statusLabel ?? r.status, usageLine: card.usageLine ?? null,
     summary: { whatItIs: r.what, why: r.why, howToUse: r.how, thingsToKnow: r.know },
     tiles: card.tiles ?? [], activity: card.activity ?? null,
@@ -79,7 +82,7 @@ type Item = ReturnType<typeof present> & { lastApproved?: { status: string; appr
 
 /**
  * The record in force for each asset: the newest approval (as of `asOf`), or for a preliminary client a newer draft.
- * `assetIds` narrows it to some assets. Always a fixed number of database queries (at most three), however many assets,
+ * `assetIds` narrows it to some assets. Always a fixed number of database queries (at most four), however many assets,
  * because the free plan allows only 50 queries per request.
  */
 async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary: boolean; assetIds?: string[] }): Promise<Item[]> {
@@ -94,8 +97,9 @@ async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary
     FROM network_addresses n WHERE 1 = 1 ${only("n.asset_id", "?1")} ORDER BY n.network, n.address`);
   for (const n of (await (ids ? addr.bind(ids) : addr).all<AddressRow>()).results)
     nets.set(n.asset_id, [...(nets.get(n.asset_id) ?? []), n]);
+  const copies = await servedCopies(db, opts.assetIds, asOf);
   const signed = new Map(signedRows.map((r) => [r.asset_id, r]));
-  const items = new Map<string, Item>([...signed].map(([k, r]) => [k, present(r, nets)]));
+  const items = new Map<string, Item>([...signed].map(([k, r]) => [k, present(r, nets, copies)]));
   // On a past date, the next review date held then is not recorded; today's would mislead.
   if (opts.asOf) for (const item of items.values()) item.nextReview = null;
   if (opts.preliminary && !opts.asOf) {
@@ -104,8 +108,8 @@ async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary
     for (const d of (await (ids ? drafts.bind(ids) : drafts).all<Row>()).results) {
       const s = signed.get(d.asset_id);
       if (s && s.created_at >= d.created_at) continue;
-      const item: Item = present(d, nets);
-      if (s) item.lastApproved = { status: present(s, nets).status, approvedAt: present(s, nets).approvedAt };
+      const item: Item = present(d, nets, copies);
+      if (s) item.lastApproved = { status: present(s, nets, copies).status, approvedAt: present(s, nets, copies).approvedAt };
       items.set(d.asset_id, item);
     }
   }
@@ -168,6 +172,15 @@ api.get("/assets/:id/on/:date", async (c) => {
   return c.json({ poweredBy: POWERED_BY, on: date, ruling });
 });
 
+const hasAddress = (list: { chainId: number | null; address: string }[], chainId: number, address: string) =>
+  list.some((n) => n.chainId === chainId && n.address.toLowerCase() === address.toLowerCase());
+
+/** Every copy decision in force, for a client building its swap list: whether each bridged or wrapped copy counts as its original. */
+api.get("/copies", async (c) => {
+  const copies = [...(await servedCopies(c.env.DB))].flatMap(([originalAssetId, list]) => list.map((x) => ({ originalAssetId, ...x })));
+  return c.json({ poweredBy: POWERED_BY, count: copies.length, copies });
+});
+
 /** Finds a token by CoinGecko id, CoinMarketCap id, ticker, network and contract address, or chainId and contract address. */
 api.get("/lookup", async (c) => {
   const db = c.env.DB;
@@ -180,10 +193,13 @@ api.get("/lookup", async (c) => {
       return c.json({ error: `chainId must be one of ${SWAP_CHAINS.map((x) => x.chainId).join(", ")}`, poweredBy: POWERED_BY }, 400);
     if (!address || network) return c.json({ error: "Give chainId with address (and no network)", poweredBy: POWERED_BY }, 400);
     // One query by address; the network names that mean this chain are matched here, not in the database.
-    ids = [...new Set((await db.prepare("SELECT DISTINCT asset_id AS id, network FROM network_addresses WHERE LOWER(address) = LOWER(?)")
-      .bind(address).all<{ id: string; network: string }>()).results.filter((r) => chainIdFor(r.network) === chainId).map((r) => r.id))];
+    const own = (await db.prepare("SELECT DISTINCT asset_id AS id, network FROM network_addresses WHERE LOWER(address) = LOWER(?)")
+      .bind(address).all<{ id: string; network: string }>()).results.filter((r) => chainIdFor(r.network) === chainId).map((r) => r.id);
+    // An approved or refused copy's address finds its original asset; the record's `copies` says which.
+    const viaCopy = [...(await servedCopies(db))].filter(([, list]) => list.some((x) => hasAddress(x.referenceAddresses, chainId, address))).map(([id]) => id);
+    ids = [...new Set([...own, ...viaCopy])];
     const rulings = (await currentRulings(db, { preliminary: c.get("preliminary"), assetIds: ids }))
-      .filter((r) => r.networks.some((n) => n.chainId === chainId && n.address.toLowerCase() === address.toLowerCase()));
+      .filter((r) => hasAddress(r.networks, chainId, address) || r.copies.some((x) => hasAddress(x.referenceAddresses, chainId, address)));
     return c.json({ poweredBy: POWERED_BY, count: rulings.length, rulings });
   }
   if (network || address) {
@@ -208,6 +224,8 @@ api.get("/lookup", async (c) => {
  * it yet. Bookmarks therefore stop this far in the past: a change may be sent twice, but never skipped.
  */
 export const BOOKMARK_LAG_MS = 60_000;
+/** `copies`: the token's list of approved copies changed (the record carries the new list). */
+type Change = "approved" | "withdrawn" | "copies";
 const bookmarkNow = () => new Date(Date.now() - BOOKMARK_LAG_MS).toISOString();
 
 /**
@@ -229,9 +247,12 @@ api.get("/changes", async (c) => {
      SELECT e.asset_id, e.at, 'withdrawn' AS change FROM events e
        WHERE e.type = 'Return' AND e.at > ?1 AND e.at <= ?2
          AND EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = e.ruling_id AND s.role IN ('approved','standing'))
+     UNION ALL
+     SELECT c.original_asset_id, d.at, 'copies' AS change FROM copy_decisions d JOIN copies c ON c.id = d.copy_id
+       WHERE d.decision IN ('inherits','own_ruling') AND d.at > ?1 AND d.at <= ?2
      ORDER BY 2`,
-  ).bind(since, until).all<{ asset_id: string; at: string; change: "approved" | "withdrawn" }>();
-  const latest = new Map<string, { at: string; change: "approved" | "withdrawn" }>();
+  ).bind(since, until).all<{ asset_id: string; at: string; change: Change }>();
+  const latest = new Map<string, { at: string; change: Change }>();
   for (const r of results) latest.set(r.asset_id, { at: r.at, change: r.change });
   const records = new Map((await currentRulings(db, { preliminary: false, assetIds: [...latest.keys()] })).map((r) => [r.assetId, r]));
   const changes = [...latest].sort((a, b) => a[1].at.localeCompare(b[1].at))

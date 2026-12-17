@@ -329,6 +329,7 @@ restorePos();
 const MENU: [string, string][] = [
   ["/desk/queue", "To do"],
   ["/desk/questions", "Questions"],
+  ["/desk/copies", "Copies"],
   ["/desk/library", "Approved"],
   ["/desk/rules", "Rule changes"],
   ["/desk/rulebook", "Rulebook"],

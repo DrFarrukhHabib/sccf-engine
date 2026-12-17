@@ -1,0 +1,181 @@
+import { env } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import { app } from "../src/index";
+import { hashKey } from "../src/auth/keys";
+import { approveSuggested, decideCopy, suggestion, validateCopy } from "../src/copies";
+
+// Token identity, PR 2: whether a bridged or wrapped copy counts as its original asset. The Scholar decides each one.
+const db = env.DB;
+const KEY = "sccf_copies_client_key_00000000000000000000000000";
+const auth = { Authorization: "Bearer test-analyst-key", "Content-Type": "application/json" };
+const post = (path: string, body: unknown) => app.request(path, { method: "POST", headers: auth, body: JSON.stringify(body) }, env);
+const analystGet = async (path: string) => (await (await app.request(path, { headers: auth }, env)).json()) as any;
+const apiGet = async (path: string) => (await (await app.request(path, { headers: { "X-API-Key": KEY } }, env)).json()) as any;
+const BY = "scholar@example.com";
+const A1 = "0x1111111111111111111111111111111111111111";
+const A2 = "0x2222222222222222222222222222222222222222";
+
+const check = (over: Record<string, unknown> = {}) => ({
+  originalAssetId: "CP-USDC", name: "Bridged USDC", ticker: "USDC.e", kind: "bridged",
+  backingHeldBy: "bridge contract", backingName: "Arbitrum canonical bridge", backingVerifiable: "yes", addedFeature: "no",
+  chainIds: [42161], addresses: [{ chainId: 42161, address: A1.toUpperCase().replace("0X", "0x") }],
+  summary: "USDC locked in Arbitrum's canonical bridge on Ethereum, minted one-for-one on Arbitrum.",
+  evidence: [
+    { text: "Arbitrum docs list USDC.e as bridged through the canonical bridge.", sourceUrl: "https://docs.arbitrum.io/x", accessedAt: "2026-12-18" },
+    { text: "The contract on Arbiscan.", sourceUrl: "https://arbiscan.io/token/x", accessedAt: "2026-12-18" },
+  ],
+  ...over,
+});
+
+async function asset(id: string, ticker: string, status: string | null) {
+  await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES (?, ?, ?, 'FIAT')").bind(id, `${ticker} coin`, ticker).run();
+  if (!status) return;
+  await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES (?, ?, '1.0', ?, ?, '2026-12-01T00:00:00Z')")
+    .bind(`${id}-r`, id, status, status === "Halal" ? "H1" : "D1").run();
+  await db.prepare("INSERT INTO signatures (ruling_id, role, by_whom, at) VALUES (?, 'approved', 'Shariah Scholar', '2026-12-01T01:00:00Z')").bind(`${id}-r`).run();
+}
+
+beforeAll(async () => {
+  await db.prepare("INSERT OR IGNORE INTO criteria_versions (version, approved_at) VALUES ('1.0', '2026-11-19')").run();
+  await db.prepare("INSERT INTO api_clients (id, name, key_hash, preliminary, created_at) VALUES ('cp1', 'Copies', ?, 0, '2026-11-01')").bind(await hashKey(KEY)).run();
+  await asset("CP-USDC", "USDC", "Halal");
+  await asset("CP-ETH", "ETH", "Halal");
+  await asset("CP-LINK", "LINK", "Halal");
+  await asset("CP-DOUBT", "DBT", "Doubtful");
+  await asset("CP-NONE", "NONE", null);
+});
+
+describe("what the facts point to", () => {
+  const facts = (held: string, verifiable: string, feature: string) => suggestion({ backing_held_by: held, backing_verifiable: verifiable, added_feature: feature } as any).outcome;
+  it("same as the original only for a verifiable bridge or issuer with no added feature", () => {
+    expect(facts("bridge contract", "yes", "no")).toBe("inherits");
+    expect(facts("issuer", "yes", "no")).toBe("inherits");
+  });
+  it("its own ruling for an added feature or backing that cannot be verified", () => {
+    expect(facts("bridge contract", "yes", "yes")).toBe("own_ruling");
+    expect(facts("issuer", "no", "no")).toBe("own_ruling");
+  });
+  it("the Scholar's judgment for a custodian or anything not found", () => {
+    expect(facts("custodian", "yes", "no")).toBe("judgment");
+    expect(facts("bridge contract", "not_found", "no")).toBe("judgment");
+    expect(facts("bridge contract", "yes", "not_found")).toBe("judgment");
+  });
+});
+
+describe("checking a submission", () => {
+  const err = (over: Record<string, unknown>) => ("error" in validateCopy(check(over) as any) ? (validateCopy(check(over) as any) as any).error : null);
+  it("accepts a complete check and lowercases its addresses", () => {
+    const v = validateCopy(check() as any);
+    expect("value" in v && v.value.addresses[0].address).toBe(A1);
+  });
+  it("refuses chains outside the six, missing addresses, bad addresses and a single source", () => {
+    expect(err({ chainIds: [42170] })).toMatch(/chainIds/);
+    expect(err({ chainIds: [42161, 8453] })).toMatch(/chain 8453/);
+    expect(err({ addresses: [{ chainId: 42161, address: "0x12" }] })).toMatch(/not a contract address/);
+    expect(err({ addresses: [{ chainId: 1, address: A1 }] })).toMatch(/not in chainIds/);
+    expect(err({ evidence: [check().evidence[0], check().evidence[0]] })).toMatch(/two different pages/);
+    expect(err({ kind: "canonical" })).toMatch(/kind/);
+    expect(err({ backingHeldBy: "exchange" })).toMatch(/backingHeldBy/);
+  });
+});
+
+describe("the AI Analyst's calls and the Scholar's decisions", () => {
+  let first: { copyId: string; checkId: string };
+
+  it("refuses a copy of an asset with no approved ruling", async () => {
+    const res = await post("/analyst/copies", check({ originalAssetId: "CP-NONE" }));
+    expect(res.status).toBe(422);
+  });
+
+  it("records a first check as a new copy, and refuses the same copy twice", async () => {
+    const res = await post("/analyst/copies", check());
+    expect(res.status).toBe(201);
+    first = (await res.json()) as any;
+    expect(first.copyId).toBe("CP-USDC-C01");
+    expect((await post("/analyst/copies", check())).status).toBe(409);
+    expect((await post("/analyst/copies", check({ copyId: first.copyId }))).status).toBe(409); // still waiting
+    expect(await analystGet("/analyst/copies?assetId=CP-USDC")).toEqual([{ copyId: "CP-USDC-C01", name: "Bridged USDC", ticker: "USDC.e", kind: "bridged", latest: "waiting" }]);
+  });
+
+  it("a waiting copy is not served to clients", async () => {
+    expect((await apiGet("/v1/assets/CP-USDC")).ruling.copies).toEqual([]);
+  });
+
+  it("a return needs a note, puts the copy back on the AI Analyst's list, and takes a new check", async () => {
+    await expect(decideCopy(db, first.checkId, "returned", { by: BY })).rejects.toThrow(/Say what/);
+    await decideCopy(db, first.checkId, "returned", { note: "Name the bridge contract", by: BY });
+    await expect(decideCopy(db, first.checkId, "inherits", { by: BY })).rejects.toThrow(/already been decided/);
+    const q = await analystGet("/analyst/queue");
+    expect(q.copies.returned.map((r: any) => r.copyId)).toEqual(["CP-USDC-C01"]);
+    const res = await post("/analyst/copies", check({ copyId: first.copyId }));
+    expect(res.status).toBe(200);
+    first = (await res.json()) as any;
+    expect((await analystGet("/analyst/queue")).copies.returned).toEqual([]);
+  });
+
+  it("approving all plainly matching copies leaves custodial and unclear ones for the Scholar", async () => {
+    const peg = (await (await post("/analyst/copies", check({ originalAssetId: "CP-ETH", name: "Binance-Peg Ethereum", ticker: "ETH", chainIds: [56],
+      addresses: [{ chainId: 56, address: A2 }], backingHeldBy: "custodian", backingName: "Binance" }))).json()) as any;
+    expect(await approveSuggested(db, BY, "2026-12-05T00:00:00Z")).toBe(1);
+    const waiting = (await db.prepare("SELECT k.copy_id FROM copy_checks k WHERE NOT EXISTS (SELECT 1 FROM copy_decisions d WHERE d.check_id = k.id)").all()).results;
+    expect(waiting).toEqual([{ copy_id: peg.copyId }]);
+  });
+
+  it("serves the approved copy with the original's record, and in /v1/copies", async () => {
+    const copies = (await apiGet("/v1/assets/CP-USDC")).ruling.copies;
+    expect(copies).toEqual([{
+      copyId: "CP-USDC-C01", name: "Bridged USDC", ticker: "USDC.e", kind: "bridged", backingHeldBy: "bridge contract (Arbitrum canonical bridge)",
+      chainIds: [42161], referenceAddresses: [{ chainId: 42161, address: A1 }], inherits: true, ownAssetId: null, approvedAt: expect.any(String),
+    }]);
+    const all = await apiGet("/v1/copies");
+    expect(all.copies.map((x: any) => `${x.originalAssetId}:${x.copyId}`)).toEqual(["CP-USDC:CP-USDC-C01"]);
+  });
+
+  it("finds the original asset by a copy's address and chainId", async () => {
+    const found = await apiGet(`/v1/lookup?chainId=42161&address=${A1}`);
+    expect(found.rulings.map((r: any) => r.assetId)).toEqual(["CP-USDC"]);
+    expect((await apiGet(`/v1/lookup?chainId=1&address=${A1}`)).count).toBe(0);
+  });
+
+  it("reports the new copy list in /v1/changes", async () => {
+    const res = await apiGet("/v1/changes?since=2026-12-02");
+    const change = res.changes.find((x: any) => x.assetId === "CP-USDC");
+    expect(change.change).toBe("copies");
+    expect(change.ruling.copies).toHaveLength(1);
+  });
+
+  it("a copy that needs its own ruling becomes a token request, unless its own SCCF id is given", async () => {
+    const peg = (await db.prepare("SELECT k.id FROM copy_checks k JOIN copies c ON c.id = k.copy_id WHERE c.original_asset_id = 'CP-ETH'").first<{ id: string }>())!;
+    await decideCopy(db, peg.id, "own_ruling", { note: "Custodial", by: BY });
+    const req = await db.prepare("SELECT text FROM requests WHERE type = 'scholar-token' AND text LIKE 'Binance-Peg Ethereum%'").first<{ text: string }>();
+    expect(req?.text).toMatch(/copy of ETH coin \(CP-ETH\), through WRAP/);
+    const served = (await apiGet("/v1/assets/CP-ETH")).ruling.copies;
+    expect(served[0]).toMatchObject({ ticker: "ETH", inherits: false, ownAssetId: null });
+  });
+
+  it("refuses an own SCCF id that is the original or unknown", async () => {
+    const c = (await (await post("/analyst/copies", check({ originalAssetId: "CP-ETH", name: "Wrapped Ether", ticker: "WETH", kind: "wrapped_native", chainIds: [1],
+      addresses: [{ chainId: 1, address: A2 }], backingHeldBy: "issuer", backingName: "WETH9 contract" }))).json()) as any;
+    await expect(decideCopy(db, c.checkId, "own_ruling", { ownAssetId: "CP-ETH", by: BY })).rejects.toThrow(/different token/);
+    await expect(decideCopy(db, c.checkId, "own_ruling", { ownAssetId: "CP-XX", by: BY })).rejects.toThrow(/No token/);
+    await decideCopy(db, c.checkId, "own_ruling", { ownAssetId: "CP-LINK", by: BY });
+    expect((await apiGet("/v1/assets/CP-ETH")).ruling.copies.find((x: any) => x.ticker === "WETH").ownAssetId).toBe("CP-LINK");
+  });
+});
+
+describe("the copy survey list", () => {
+  it("offers Halal assets only, routing tokens first, until surveyed", async () => {
+    const ids = async () => (await analystGet("/analyst/queue")).copies.survey.map((s: any) => s.assetId).filter((id: string) => id.startsWith("CP-"));
+    expect(await ids()).toEqual(["CP-ETH", "CP-USDC", "CP-LINK"]);
+    expect((await post("/analyst/copies/surveys", { assetId: "CP-ETH", found: 2 })).status).toBe(201);
+    expect((await post("/analyst/copies/surveys", { assetId: "CP-ETH", found: -1 })).status).toBe(422);
+    expect(await ids()).toEqual(["CP-USDC", "CP-LINK"]);
+  });
+});
+
+describe("records are append-only", () => {
+  it("refuses to change or delete copies, checks, decisions and surveys", async () => {
+    for (const sql of ["UPDATE copies SET name = 'x'", "DELETE FROM copy_checks", "UPDATE copy_decisions SET decision = 'inherits'", "DELETE FROM copy_surveys"])
+      await expect(db.prepare(sql).run()).rejects.toThrow(/append-only/);
+  });
+});
