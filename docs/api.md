@@ -65,6 +65,7 @@ Every endpoint returns rulings in this one shape, the same for every client. Sho
 | `name`, `ticker` | Display name and ticker. Tickers are not unique across all tokens. |
 | `coingeckoId` | CoinGecko id, when known. |
 | `networks` | Chains and contract addresses given with this ruling (`address` is `native` for a chain's own coin). May be empty for older records. `chainId` is the EIP-155 chain id for the six swap chains (1 Ethereum, 10 Optimism, 56 BNB Chain, 137 Polygon PoS, 8453 Base, 42161 Arbitrum One) and `null` for every other network; on those six chains a contract address is given in lowercase. `verified` is `false`: these addresses were found during research and are not checked on-chain by the Screener. Use them only as a cross-check; never use them alone to decide whether a swap is allowed. |
+| `copies` | Bridged and wrapped copies of this asset that a Shariah Scholar has decided on (see below). Empty when none. |
 | `class` | The SCCF category that ruled it (e.g. `FIAT` stablecoin, `NATIVE` chain coin, `EXCH` exchange or governance token, `UTIL` utility, `MEME`). |
 | `status` | One of `Halal`, `Doubtful`, `Haram`, `Haram: not an asset`, `Check the company` (tokenized shares: screen the company). |
 | `usageLine` | One-line instruction for the user. Show it with the status. |
@@ -79,6 +80,29 @@ Every endpoint returns rulings in this one shape, the same for every client. Sho
 | `lastApproved` | On a preliminary record: the status and date of the ruling still in force. |
 | `footer` | Required wording; show it under the ruling. |
 | `criteria` | Methodology version. |
+
+### Copies
+
+A bridged or wrapped copy of an asset (for example USDC.e on Arbitrum, WETH, or a Binance-Peg token) counts as that asset only when a Shariah Scholar has decided that its backing is held by a bridge contract or the issuer, can be verified, and the copy adds no feature such as yield. Each entry in `copies`:
+
+```json
+{ "copyId": "SCCF-0104-C01", "name": "Bridged USDC", "ticker": "USDC.e", "kind": "bridged",
+  "backingHeldBy": "bridge contract (Arbitrum canonical bridge)", "chainIds": [42161],
+  "referenceAddresses": [{ "chainId": 42161, "address": "0x…" }],
+  "inherits": true, "ownAssetId": null, "approvedAt": "2026-12-22" }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `copyId` | The copy's permanent id. |
+| `kind` | `bridged`, `wrapped` or `wrapped_native`. |
+| `backingHeldBy` | Who holds what backs the copy: a bridge contract, the issuer, or a custodian, with its name. |
+| `chainIds` | The swap chains where the copy exists. |
+| `referenceAddresses` | Contract addresses found in research, **not checked on-chain** by the Screener. Use them only as a cross-check. |
+| `inherits` | `true`: the copy takes this asset's ruling. `false`: it does not; it needs its own ruling (`ownAssetId`, once it has one) and must never be treated as this asset. |
+| `approvedAt` | Date of the Scholar's decision. |
+
+A copy that is not listed has not been decided: do not treat it as this asset.
 
 The record never contains internal codes, rule numbers, research notes, trust ratings or market data.
 
@@ -109,15 +133,22 @@ Find a token the way your app knows it. Give exactly one of:
 - `cmcId=3408` (CoinMarketCap id)
 - `ticker=USDC` (may return several tokens)
 - `network=Ethereum&address=0xA0b8…` (both required; not case-sensitive)
-- `chainId=1&address=0xA0b8…` (both required; `chainId` must be one of the six swap chains above; the address is not case-sensitive)
+- `chainId=1&address=0xA0b8…` (both required; `chainId` must be one of the six swap chains above; the address is not case-sensitive). This also finds an asset through a copy's `referenceAddresses`; check the record's `copies` to see whether that copy inherits.
 ```
 GET /v1/lookup?network=Ethereum&address=0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48
 → { "poweredBy": "Najm Screener", "count": 1, "rulings": [ …record… ] }
 ```
 `count: 0` means the engine has no published ruling for that token yet.
 
+### `/copies`
+Every copy decision in force, across all assets, each with its `originalAssetId`. For building a swap list.
+```
+GET /v1/copies
+→ { "poweredBy": "Najm Screener", "count": 1, "copies": [ { "originalAssetId": "SCCF-0104", "copyId": "SCCF-0104-C01", … } ] }
+```
+
 ### `/changes?since={moment}`
-What changed since a moment (a date `2026-12-01` or a UTC timestamp `2026-12-01T00:00:00Z`): every token whose published ruling was **approved** (new or re-reviewed) or **withdrawn** by the Scholar.
+What changed since a moment (a date `2026-12-01` or a UTC timestamp `2026-12-01T00:00:00Z`): every token whose published ruling was **approved** (new or re-reviewed) or **withdrawn** by the Scholar, or whose list of copies changed (`copies`).
 ```
 GET /v1/changes?since=2026-12-01T00:00:00Z
 → {
@@ -131,6 +162,7 @@ GET /v1/changes?since=2026-12-01T00:00:00Z
     ]
   }
 ```
+- `change` is `approved`, `withdrawn` or `copies`. For `copies`, the record carries the new `copies` list.
 - `ruling` is the record now in force: after a withdrawal it is the earlier approved ruling, or `null` if the token now has none (show "Not yet rated").
 - Keep `until` and send it as `since` next time. `until` stops a minute in the past, so a change made in the last minute arrives with the next sync. A change may occasionally arrive twice (replacing the record again is harmless); none is ever skipped.
 

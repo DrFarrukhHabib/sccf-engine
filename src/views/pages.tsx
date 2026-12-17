@@ -7,6 +7,7 @@ import { CODE_BY_ID, CODES, outcomeStatus, SECTIONS, STANDING } from "../ruleboo
 import { Layout, Section, Status } from "./layout";
 import { ANALYST_SCHEDULE_TEXT, dubaiTime, nextAnalystRun } from "../schedule";
 import { chainIdFor, SWAP_CHAINS } from "../chains";
+import { suggestion, type CheckFacts } from "../copies";
 
 /** A link target only if it is a plain web address; anything else (a script link) is never made clickable. */
 const safeUrl = (u: unknown): string | null => (typeof u === "string" && /^https?:\/\/[^\s"'<>]+$/i.test(u.trim()) ? u.trim() : null);
@@ -637,6 +638,86 @@ export const LibraryPage = ({ rows }: { rows: Row[] }) => {
           </table>
           <div id="lib-pager" class="pager"></div>
         </>)}
+      </Section>
+    </Layout>
+  );
+};
+
+const chainNames = (json: string): string => {
+  try { return (JSON.parse(json) as number[]).map((id) => SWAP_CHAINS.find((c) => c.chainId === id)?.name ?? String(id)).join(", "); }
+  catch { return ""; }
+};
+const parsed = <T,>(json: string, fallback: T): T => { try { return JSON.parse(json) as T; } catch { return fallback; } };
+const KIND: Record<string, string> = { bridged: "Bridged copy", wrapped: "Wrapped copy", wrapped_native: "Wrapped native coin" };
+const ANSWER: Record<string, string> = { yes: "Yes", no: "No", not_found: "Not found" };
+const DECISION: Record<string, string> = { inherits: "Same as the original", own_ruling: "Needs its own ruling", returned: "Returned" };
+
+/** Copy checks: does a bridged or wrapped token count as its original asset? The Scholar decides each one. */
+export const CopiesPage = ({ waiting, decided }: { waiting: Row[]; decided: Row[] }) => {
+  const plain = waiting.filter((k) => suggestion(k as CheckFacts).outcome === "inherits").length;
+  return (
+    <Layout title="Copies" active="/desk/copies">
+      <Section cls="s-q" num="1" title="Waiting for your decision" count={waiting.length}
+        hint="A copy that is the same as its original shows the original's ruling on every chain. A copy whose backing differs, cannot be verified, or adds a feature needs its own ruling: the AI Analyst is then asked to review it as a separate token.">
+        {plain > 0 && (
+          <form method="post" action="/desk/copies/approve-suggested" style="margin:0 0 12px">
+            <button class="approve" type="submit">✓ Approve all {plain} plainly the same as the original</button>{" "}
+            <span class="muted">Backed by a bridge contract or the issuer, verifiable, no added feature. Custodial or unclear copies are left for you.</span>
+          </form>
+        )}
+        {waiting.length === 0 ? <p class="empty">Nothing here.</p> : waiting.map((k) => {
+          const sug = suggestion(k as CheckFacts);
+          const addresses = parsed<{ chainId: number; address: string }[]>(k.addresses, []);
+          const evidence = parsed<{ text: string; sourceUrl: string; accessedAt: string }[]>(k.evidence, []);
+          return (
+            <div class="card" id={`copy-${k.id}`}>
+              <h3 style="margin-top:0">{k.name} ({k.ticker}) <span class="muted">· {KIND[k.kind] ?? k.kind} of {k.original_name} ({k.original_ticker}, {k.original_asset_id})</span></h3>
+              <p>{k.summary}</p>
+              <table class="kv">
+                <tbody>
+                  <tr><td>Chains</td><td>{chainNames(k.chain_ids)}</td></tr>
+                  <tr><td>Backing held by</td><td>{k.backing_held_by} ({k.backing_name})</td></tr>
+                  <tr><td>Backing can be verified</td><td>{ANSWER[k.backing_verifiable] ?? k.backing_verifiable}</td></tr>
+                  <tr><td>Adds a feature (such as yield)</td><td>{ANSWER[k.added_feature] ?? k.added_feature}</td></tr>
+                  <tr><td>Addresses found (unchecked)</td><td>{addresses.map((a) => <div>{SWAP_CHAINS.find((c) => c.chainId === a.chainId)?.name ?? a.chainId}: <code>{a.address}</code></div>)}</td></tr>
+                  <tr><td>Sources</td><td>{evidence.map((e) => {
+                    const url = safeUrl(e.sourceUrl);
+                    return <div>{e.text} {url ? <a href={url} target="_blank" rel="noopener noreferrer">(source)</a> : null} <span class="muted">{e.accessedAt}</span></div>;
+                  })}</td></tr>
+                  <tr><td>The facts point to</td><td><b>{sug.outcome === "inherits" ? "Same as the original" : sug.outcome === "own_ruling" ? "Its own ruling" : "Your judgment"}</b>: {sug.reason}</td></tr>
+                </tbody>
+              </table>
+              <form method="post" action={`/desk/copies/${k.id}/decide`}>
+                <textarea name="note" rows={2} placeholder="Note (required to return; optional otherwise)"></textarea>
+                <p style="margin:10px 0 0">
+                  <button class="approve" name="decision" value="inherits">✓ Same as the original</button>{" "}
+                  <button class="ghost" name="decision" value="own_ruling">Needs its own ruling</button>{" "}
+                  <input name="ownAssetId" placeholder="Its own SCCF id, if registered" size={24} />{" "}
+                  <button class="ghost" name="decision" value="returned">Return</button>
+                </p>
+              </form>
+            </div>
+          );
+        })}
+      </Section>
+      <Section cls="s-ret" title="Decided" count={decided.length}>
+        {decided.length === 0 ? <p class="empty">Nothing here.</p> : (
+          <table class="sortable">
+            <thead><tr><th data-sortable>Copy</th><th data-sortable>Original</th><th data-sortable>Chains</th><th data-sortable>Backing</th><th data-sortable>Decision</th><th data-sortable>Date</th></tr></thead>
+            <tbody>
+              {decided.map((d) => (
+                <tr>
+                  <td>{d.name} ({d.ticker})<br /><span class="muted">{d.copy_id} · {KIND[d.kind] ?? d.kind}</span></td>
+                  <td>{d.original_name}<br /><span class="muted">{d.original_asset_id}</span></td>
+                  <td>{chainNames(d.chain_ids)}</td>
+                  <td>{d.backing_held_by} ({d.backing_name})</td>
+                  <td>{DECISION[d.decision] ?? d.decision}{d.own_asset_id && <><br /><span class="muted">{d.own_asset_id}</span></>}{d.note && <><br /><span class="muted">{d.note}</span></>}</td>
+                  <td>{String(d.at).slice(0, 10)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </Section>
     </Layout>
   );

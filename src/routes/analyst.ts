@@ -10,6 +10,7 @@ import type { Bindings } from "../index";
 import { backfillList } from "../backfill";
 import { weeklyReport } from "../report";
 import { fastLane, MATCHES, RANKS } from "../waves";
+import { Conflict, copyQueue, recordSurvey, submitCopyCheck, validateCopy, type CopySubmission } from "../copies";
 
 const BATCH = 15;
 /** Older approved rulings re-reviewed per run to complete the standard record. */
@@ -123,7 +124,8 @@ analyst.get("/queue", async (c) => {
     )
     .bind(BATCH).all();
   const backfill = await backfillList(db, BACKFILL);
-  return c.json({ redrafts: redrafts.results, requests: requests.results, fastLane: lane, firstReviews: firstReviews.results, reReviews: reReviews.results, unlisted: unlisted.results, backfill });
+  const copies = await copyQueue(db);
+  return c.json({ redrafts: redrafts.results, requests: requests.results, fastLane: lane, firstReviews: firstReviews.results, reReviews: reReviews.results, unlisted: unlisted.results, backfill, copies });
 });
 
 /** The week's work in numbers, for the weekly check-in. */
@@ -455,6 +457,43 @@ analyst.post("/assets", async (c) => {
   await db.prepare("INSERT INTO assets (id, cmc_id, coingecko_id, name, ticker, class) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(id, b.cmcId ? String(b.cmcId) : null, b.coingeckoId ?? null, b.name.trim(), b.ticker.trim(), cls).run();
   return c.json({ id }, 201);
+});
+
+/** A copy check (token identity): whether a bridged or wrapped token counts as its original asset. The Scholar decides. */
+analyst.post("/copies", async (c) => {
+  const checked = validateCopy(await c.req.json<CopySubmission>().catch(() => ({} as CopySubmission)));
+  if ("error" in checked) return c.json(fail(checked.error), 422);
+  try {
+    const { copyId, checkId, status } = await submitCopyCheck(c.env.DB, checked.value);
+    return c.json({ copyId, checkId }, status as 200 | 201);
+  } catch (e) {
+    if (e instanceof Conflict) return c.json(fail(e.message), 409);
+    if (e instanceof Refused) return c.json(fail(e.message), 422);
+    throw e;
+  }
+});
+
+/** The copies already recorded for an asset, with their latest state, so a copy is never recorded twice. */
+analyst.get("/copies", async (c) => {
+  const assetId = c.req.query("assetId")?.trim();
+  if (!assetId) return c.json(fail("assetId is required"), 422);
+  const { results } = await c.env.DB.prepare(
+    `SELECT c.id AS copyId, c.name, c.ticker, c.kind,
+       (SELECT d.decision FROM copy_checks k LEFT JOIN copy_decisions d ON d.check_id = k.id WHERE k.copy_id = c.id ORDER BY k.created_at DESC LIMIT 1) AS latest
+     FROM copies c WHERE c.original_asset_id = ? ORDER BY c.id`,
+  ).bind(assetId).all<{ copyId: string; name: string; ticker: string; kind: string; latest: string | null }>();
+  return c.json(results.map((r) => ({ ...r, latest: r.latest ?? "waiting" })));
+});
+
+/** Records that an asset's copies on the six swap chains were looked for (found may be 0). */
+analyst.post("/copies/surveys", async (c) => {
+  try {
+    await recordSurvey(c.env.DB, await c.req.json<{ assetId?: string; found?: unknown; note?: string }>().catch(() => ({})));
+  } catch (e) {
+    if (e instanceof Refused) return c.json(fail(e.message), 422);
+    throw e;
+  }
+  return c.json({ ok: true }, 201);
 });
 
 /** The Scholar's answers that the analyst has not yet acted on. */

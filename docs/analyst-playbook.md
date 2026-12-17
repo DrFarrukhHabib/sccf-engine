@@ -11,7 +11,7 @@ Base URL: `https://sccf-engine.doctorfarrukhhabib.workers.dev/analyst`. In the S
 | Call | Use |
 | --- | --- |
 | `GET /catalog` | The live check questions by section: `{version, sections: {KEY: [{id, type, question, ifYes, ifNotFound, judgment}]}}`. Narrow with `?section=ZERO,FIAT`. Read ZERO and the token's section before answering. |
-| `GET /queue` | `redrafts` first (tokens the Scholar returned or reopened that have no newer draft yet: `{questionId, assetId, name, ticker, note, answeredAt, supersedes}`), then in priority order: `requests` (tokens the Scholar asked for), `fastLane` (tokens in the top 100 on each of the last 7 nightly rankings that are outside the frozen wave and not yet reviewed; `assetId` is set if already registered), `firstReviews` (registered tokens with no ruling, in the frozen wave's rank order; unranked last), `unlisted` (tokens in the frozen wave not yet registered, by rank), `reReviews` (due within 30 days), `backfill` (approved rulings from before 25 November 2026 that lack the full summary or the contract addresses: `{id, rulingId, missing}`). Up to 15 each (backfill up to 10). |
+| `GET /queue` | `redrafts` first (tokens the Scholar returned or reopened that have no newer draft yet: `{questionId, assetId, name, ticker, note, answeredAt, supersedes}`), then in priority order: `requests` (tokens the Scholar asked for), `fastLane` (tokens in the top 100 on each of the last 7 nightly rankings that are outside the frozen wave and not yet reviewed; `assetId` is set if already registered), `firstReviews` (registered tokens with no ruling, in the frozen wave's rank order; unranked last), `unlisted` (tokens in the frozen wave not yet registered, by rank), `reReviews` (due within 30 days), `backfill` (approved rulings from before 25 November 2026 that lack the full summary or the contract addresses: `{id, rulingId, missing}`). Up to 15 each (backfill up to 10). Also `copies`: `{returned, survey}` (see "Copies"). |
 | `GET /assets?q=` | Find a registered token's SCCF id by name or ticker: `[{id, name, ticker, class, approved}]`. Use it for a wrapped token's `underlyingAssetId`. |
 | `POST /assets` | Register a token from `unlisted` before reviewing it: `{cmcId, coingeckoId, name, ticker, class}`. Returns its new SCCF id. Refused if it is already registered. |
 | `POST /requests/:id/done` | Close a Scholar token request once its token is drafted: `{result}` (one line, e.g. "Registered as SCCF-0170 and drafted"). |
@@ -22,6 +22,9 @@ Base URL: `https://sccf-engine.doctorfarrukhhabib.workers.dev/analyst`. In the S
 | `POST /questions` | A question for the Scholar: `{assetId, question, about, facts, notFound, options}`. See "Asking the Scholar". |
 | `POST /events` | Log a `First`, `Re-review`, `Trigger`, `Migration` or `Note` event. |
 | `GET /report?days=7` | The week's work in numbers (drafts, approvals, refusals, questions, wave and backfill progress). Used by the weekly check-in. |
+| `POST /copies` | Submit a copy check (see "Copies"). Returns `{copyId, checkId}`. |
+| `GET /copies?assetId=` | The copies already recorded for an asset, with their latest state (`waiting`, `inherits`, `own_ruling`, `returned`). |
+| `POST /copies/surveys` | Record that you looked for an asset's copies: `{assetId, found, note}` (`found` may be 0). |
 | `POST /snapshot` | Store a CoinMarketCap rank snapshot (`{listings}` or empty to fetch with the engine's key). |
 
 ## Start of every run: the Scholar's answers
@@ -74,6 +77,28 @@ Re-reviews in `reReviews` come after the batch, up to 15 per run. The wave is fr
 9. **Submit** `POST /drafts` with `{assetId, section, answers, evidence, rewards, codes, confidence, publicFields, briefing, networks, cardUrl, supersedes}` (`supersedes` = the earlier ruling id for a re-review). If the engine answers 409 ("already drafted and confirmed in this run"), that token is done: do not resubmit it, move on. This happens when the same token is on both the batch and the backfill list.
 
 If the engine answers `422` because the table routes elsewhere (for example FIAT-2 to CRYPTO), submit the routed table. If it says no status could be derived, raise a question.
+
+## Copies (token identity)
+
+The protocol swaps only on six chains: Ethereum (chain id 1), Optimism (10), BNB Chain (56), Polygon PoS (137), Base (8453) and Arbitrum One (42161). A bridged or wrapped copy of an asset on these chains (WETH, WBNB, WPOL, USDC.e, USDT0, a Binance-Peg token, cbBTC and the like) counts as that asset only when the Scholar decides so, because it depends on who holds the backing. Your part is the facts.
+
+**When:** after the batch, the re-reviews and the backfill. First the `copies.returned` list (checks the Scholar returned, with his `note`), then up to 10 assets from `copies.survey` (approved Halal assets whose copies have not been looked for, routing tokens first).
+
+**For each asset in `survey`:** find its bridged or wrapped copies on the six chains, from the bridge's or chain's own docs, the issuer's docs and block explorers. Check `GET /copies?assetId=` first so you never record a copy twice. Submit one check per copy with `POST /copies`, then record the survey with `POST /copies/surveys` (`found` = number of copies submitted, 0 if none, with a `note` saying where you looked). The asset's own native deployments by the same issuer (for example Circle's USDC on Base) are not copies.
+
+**A copy check** (`POST /copies`):
+- `originalAssetId` (the asset it copies; it must have an approved ruling), `name`, `ticker` as the copy is known.
+- `kind`: `bridged` (moved by a bridge), `wrapped` (a token wrapping another, such as WBTC) or `wrapped_native` (WETH, WBNB, WPOL).
+- `backingHeldBy`: `bridge contract`, `issuer` or `custodian`; `backingName`: which one (for example "Arbitrum canonical bridge", "Binance").
+- `backingVerifiable`: `yes` if anyone can confirm the backing (on-chain, or the issuer's published reserves), `no` if it is lost or cannot be confirmed, `not_found` if you could not tell.
+- `addedFeature`: `yes` if the copy adds yield or another feature, otherwise `no` or `not_found`.
+- `chainIds` (from the six) and `addresses` (`[{chainId, address}]`, one per chain at least), as found in the docs or on a block explorer. They are kept as unchecked references; still copy them exactly.
+- `summary`: one to three plain sentences for the Scholar.
+- `evidence`: at least two different pages, each `{text, sourceUrl, accessedAt}`.
+
+**After a return:** submit a new check with the same `copyId`, following the Scholar's note.
+
+Never guess: an unknown fact is `not_found`. The engine never approves a copy by itself.
 
 ## Research standard (the engine enforces the first three)
 

@@ -1,0 +1,258 @@
+/**
+ * Bridged and wrapped copies of an asset (token identity, design of 17 December 2026, PR 2 of 4).
+ *
+ * A copy (WETH, USDC.e, a Binance-Peg token) counts as its original asset only when the Scholar decides that its
+ * backing is held by a bridge contract or the issuer, can be verified, and the copy adds no feature such as yield.
+ * Otherwise it needs its own ruling. The AI Analyst prepares each check; the engine never decides one by itself.
+ */
+import { isSwapChainId } from "./chains";
+import { Refused } from "./review/approve";
+
+export const COPY_KINDS = ["bridged", "wrapped", "wrapped_native"] as const;
+export const HELD_BY = ["bridge contract", "issuer", "custodian"] as const;
+const TRI = ["yes", "no", "not_found"] as const;
+export type CopyKind = (typeof COPY_KINDS)[number];
+export type HeldBy = (typeof HELD_BY)[number];
+type Tri = (typeof TRI)[number];
+
+/** Routing tokens surveyed first, so the protocol's usual routes are covered early. */
+export const PRIORITY_TICKERS = ["ETH", "BNB", "POL", "USDC", "USDT", "DAI", "BTC"];
+/** Assets offered for a copy survey per AI Analyst run. */
+export const SURVEY_BATCH = 10;
+
+export interface CopySubmission {
+  copyId?: string;
+  originalAssetId?: string;
+  name?: string;
+  ticker?: string;
+  kind?: string;
+  backingHeldBy?: string;
+  backingName?: string;
+  backingVerifiable?: string;
+  addedFeature?: string;
+  chainIds?: unknown;
+  addresses?: unknown;
+  summary?: string;
+  evidence?: unknown;
+}
+
+export interface CheckFacts { backing_held_by: HeldBy; backing_verifiable: Tri; added_feature: Tri }
+
+/**
+ * What the facts point to, shown to the Scholar beside each check. Only a suggestion: he decides every copy.
+ * Under decision 2, a copy inherits only when its backing is verifiable and it adds no feature; lost or unverifiable
+ * backing, or an added feature, needs the copy's own ruling.
+ */
+export function suggestion(k: CheckFacts): { outcome: "inherits" | "own_ruling" | "judgment"; reason: string } {
+  if (k.added_feature === "yes") return { outcome: "own_ruling", reason: "It adds a feature (such as yield), which needs its own ruling." };
+  if (k.backing_verifiable === "no") return { outcome: "own_ruling", reason: "Its backing cannot be verified." };
+  if (k.added_feature === "not_found") return { outcome: "judgment", reason: "Whether it adds a feature could not be found." };
+  if (k.backing_verifiable === "not_found") return { outcome: "judgment", reason: "Whether its backing can be verified could not be found." };
+  if (k.backing_held_by === "custodian") return { outcome: "judgment", reason: "Its backing is held by a custodian: your judgment whether that is verifiable enough." };
+  return { outcome: "inherits", reason: `Backed by the ${k.backing_held_by}, verifiable, no added feature.` };
+}
+
+const HEX = /^0x[0-9a-fA-F]{40}$/;
+const WEB = /^https:\/\/[^\s"'<>]+$/i;
+const DATE = /^\d{4}-\d{2}-\d{2}/;
+
+/** Checks a submission; returns what is wrong, or the cleaned values. */
+export function validateCopy(b: CopySubmission): { error: string } | { value: Clean } {
+  const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const originalAssetId = str(b.originalAssetId), name = str(b.name), ticker = str(b.ticker), backingName = str(b.backingName), summary = str(b.summary);
+  if (!originalAssetId) return { error: "originalAssetId is required: the SCCF id of the asset this token copies" };
+  if (!name || !ticker) return { error: "name and ticker are required, as the copy is known (e.g. \"Bridged USDC\", \"USDC.e\")" };
+  if (!COPY_KINDS.includes(b.kind as CopyKind)) return { error: `kind must be one of ${COPY_KINDS.join(", ")}` };
+  if (!HELD_BY.includes(b.backingHeldBy as HeldBy)) return { error: `backingHeldBy must be one of ${HELD_BY.join(", ")}` };
+  if (!backingName) return { error: "backingName is required: the bridge, issuer or custodian holding the backing" };
+  if (!TRI.includes(b.backingVerifiable as Tri)) return { error: "backingVerifiable must be yes, no or not_found" };
+  if (!TRI.includes(b.addedFeature as Tri)) return { error: "addedFeature must be yes, no or not_found" };
+  if (!summary || summary.length > 600) return { error: "summary is required: one to three plain sentences for the Scholar, at most 600 characters" };
+  const chainIds = Array.isArray(b.chainIds) ? [...new Set(b.chainIds.map(Number))] : [];
+  if (chainIds.length === 0 || !chainIds.every((id) => Number.isInteger(id) && isSwapChainId(id)))
+    return { error: "chainIds must list the swap chains where this copy exists: 1, 10, 56, 137, 8453, 42161" };
+  const addresses: { chainId: number; address: string }[] = [];
+  for (const a of Array.isArray(b.addresses) ? b.addresses : []) {
+    const chainId = Number((a as any)?.chainId), address = str((a as any)?.address);
+    if (!chainIds.includes(chainId)) return { error: `addresses: chainId ${String((a as any)?.chainId)} is not in chainIds` };
+    if (!HEX.test(address)) return { error: `addresses: ${address || "(empty)"} is not a contract address (0x and 40 hex characters)` };
+    addresses.push({ chainId, address: address.toLowerCase() });
+  }
+  const missing = chainIds.filter((id) => !addresses.some((a) => a.chainId === id));
+  if (missing.length) return { error: `addresses: give the contract address found for chain ${missing.join(", ")}` };
+  const evidence: { text: string; sourceUrl: string; accessedAt: string }[] = [];
+  for (const e of Array.isArray(b.evidence) ? b.evidence : []) {
+    const text = str((e as any)?.text), sourceUrl = str((e as any)?.sourceUrl), accessedAt = str((e as any)?.accessedAt);
+    if (!text || !WEB.test(sourceUrl) || !DATE.test(accessedAt))
+      return { error: "evidence: each item needs text (what the page shows), sourceUrl (https) and accessedAt (date)" };
+    evidence.push({ text, sourceUrl, accessedAt });
+  }
+  if (new Set(evidence.map((e) => e.sourceUrl)).size < 2)
+    return { error: "evidence: cite at least two different pages (for example the bridge's or issuer's docs and the contract on a block explorer)" };
+  return {
+    value: {
+      copyId: str(b.copyId) || null, originalAssetId, name, ticker, kind: b.kind as CopyKind, backingHeldBy: b.backingHeldBy as HeldBy, backingName,
+      backingVerifiable: b.backingVerifiable as Tri, addedFeature: b.addedFeature as Tri, chainIds, addresses, summary, evidence,
+    },
+  };
+}
+interface Clean {
+  copyId: string | null; originalAssetId: string; name: string; ticker: string; kind: CopyKind; backingHeldBy: HeldBy; backingName: string;
+  backingVerifiable: Tri; addedFeature: Tri; chainIds: number[]; addresses: { chainId: number; address: string }[]; summary: string;
+  evidence: { text: string; sourceUrl: string; accessedAt: string }[];
+}
+
+const APPROVED_STATUS = `SELECT r.status FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved', 'standing')
+  WHERE r.asset_id = ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return') ORDER BY s.at DESC LIMIT 1`;
+
+/** Stores a copy check from the AI Analyst. A first check creates the copy; a later one (after a return) names its copyId. */
+export async function submitCopyCheck(db: D1Database, v: Clean, now = new Date().toISOString()): Promise<{ copyId: string; checkId: string; status: number }> {
+  if (!(await db.prepare(APPROVED_STATUS).bind(v.originalAssetId).first()))
+    throw new Refused(`${v.originalAssetId} has no approved ruling: a copy can only follow an asset the Scholar has ruled on`);
+  let copyId = v.copyId;
+  const stmts: D1PreparedStatement[] = [];
+  if (copyId) {
+    const copy = await db.prepare("SELECT original_asset_id FROM copies WHERE id = ?").bind(copyId).first<{ original_asset_id: string }>();
+    if (!copy) throw new Refused(`No copy ${copyId}`);
+    if (copy.original_asset_id !== v.originalAssetId) throw new Refused(`${copyId} is a copy of ${copy.original_asset_id}, not ${v.originalAssetId}`);
+    const waiting = await db.prepare(
+      "SELECT k.id FROM copy_checks k WHERE k.copy_id = ? AND NOT EXISTS (SELECT 1 FROM copy_decisions d WHERE d.check_id = k.id)",
+    ).bind(copyId).first();
+    if (waiting) throw new Conflict(`${copyId} already has a check waiting for the Scholar`);
+  } else {
+    const dup = await db.prepare("SELECT id FROM copies WHERE original_asset_id = ? AND UPPER(ticker) = UPPER(?) AND kind = ?")
+      .bind(v.originalAssetId, v.ticker, v.kind).first<{ id: string }>();
+    if (dup) throw new Conflict(`Already recorded as ${dup.id}: resubmit with copyId ${dup.id}`);
+    const n = await db.prepare("SELECT COUNT(*) AS n FROM copies WHERE original_asset_id = ?").bind(v.originalAssetId).first<{ n: number }>();
+    copyId = `${v.originalAssetId}-C${String((n?.n ?? 0) + 1).padStart(2, "0")}`;
+    stmts.push(db.prepare("INSERT INTO copies (id, original_asset_id, name, ticker, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(copyId, v.originalAssetId, v.name, v.ticker, v.kind, now));
+  }
+  const checkId = crypto.randomUUID();
+  stmts.push(db.prepare(`INSERT INTO copy_checks (id, copy_id, backing_held_by, backing_name, backing_verifiable, added_feature, chain_ids, addresses, summary, evidence, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(checkId, copyId, v.backingHeldBy, v.backingName, v.backingVerifiable, v.addedFeature,
+    JSON.stringify(v.chainIds), JSON.stringify(v.addresses), v.summary, JSON.stringify(v.evidence), now));
+  await db.batch(stmts);
+  return { copyId, checkId, status: v.copyId ? 200 : 201 };
+}
+
+/** A request that clashes with what is already recorded (answered 409). */
+export class Conflict extends Error {}
+
+export type Decision = "inherits" | "own_ruling" | "returned";
+
+/** The Scholar's decision on one check. A copy that needs its own ruling becomes a token request for the AI Analyst. */
+export async function decideCopy(db: D1Database, checkId: string, decision: Decision, opts: { note?: string; ownAssetId?: string; by: string }, now = new Date().toISOString()) {
+  const k = await db.prepare(
+    `SELECT k.id, k.copy_id, c.name, c.ticker, c.original_asset_id, a.name AS original_name,
+       EXISTS (SELECT 1 FROM copy_decisions d WHERE d.check_id = k.id) AS decided
+     FROM copy_checks k JOIN copies c ON c.id = k.copy_id JOIN assets a ON a.id = c.original_asset_id WHERE k.id = ?`,
+  ).bind(checkId).first<{ id: string; copy_id: string; name: string; ticker: string; original_asset_id: string; original_name: string; decided: number }>();
+  if (!k) throw new Refused("No such copy check");
+  if (k.decided) throw new Refused(`This check of ${k.name} has already been decided`);
+  const note = opts.note?.trim() || null;
+  if (decision === "returned" && !note) throw new Refused("Say what the AI Analyst should check again");
+  const own = decision === "own_ruling" ? opts.ownAssetId?.trim() || null : null;
+  if (own) {
+    if (own === k.original_asset_id) throw new Refused("The copy's own SCCF id must be a different token from its original");
+    if (!(await db.prepare("SELECT 1 FROM assets WHERE id = ?").bind(own).first())) throw new Refused(`No token ${own}`);
+  }
+  const stmts = [db.prepare("INSERT INTO copy_decisions (check_id, copy_id, decision, own_asset_id, note, by_whom, at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(k.id, k.copy_id, decision, own, note, opts.by, now)];
+  if (decision === "own_ruling" && !own)
+    stmts.push(db.prepare("INSERT INTO requests (id, type, text, at) VALUES (?, 'scholar-token', ?, ?)").bind(crypto.randomUUID(),
+      `${k.name} (${k.ticker}): register and review it as a wrapped or bridged copy of ${k.original_name} (${k.original_asset_id}), through WRAP (copy ${k.copy_id})${note ? `. Note: ${note}` : ""}`, now));
+  await db.batch(stmts);
+}
+
+export interface ServedCopy {
+  copyId: string; name: string; ticker: string; kind: CopyKind; backingHeldBy: string; chainIds: number[];
+  referenceAddresses: { chainId: number; address: string }[]; inherits: boolean; ownAssetId: string | null; approvedAt: string;
+}
+
+/**
+ * Each copy's decision in force (inherits or own ruling), keyed by original asset. A newer check waiting or returned
+ * does not change it until the Scholar decides. One query, however many assets.
+ */
+export async function servedCopies(db: D1Database, assetIds?: string[], asOf = "9999-12-31"): Promise<Map<string, ServedCopy[]>> {
+  const ids = assetIds ? JSON.stringify(assetIds) : null;
+  const sql = `SELECT c.id, c.original_asset_id, c.name, c.ticker, c.kind, k.backing_held_by, k.backing_name, k.chain_ids, k.addresses,
+      d.decision, d.own_asset_id, d.at
+    FROM copies c JOIN copy_decisions d ON d.copy_id = c.id JOIN copy_checks k ON k.id = d.check_id
+    WHERE d.id = (SELECT MAX(d2.id) FROM copy_decisions d2 WHERE d2.copy_id = c.id AND d2.decision IN ('inherits', 'own_ruling') AND d2.at <= ?1)
+      ${ids ? "AND c.original_asset_id IN (SELECT value FROM json_each(?2))" : ""}
+    ORDER BY c.id`;
+  const rows = (await db.prepare(sql).bind(...(ids ? [asOf, ids] : [asOf])).all<Record<string, any>>()).results;
+  const out = new Map<string, ServedCopy[]>();
+  for (const r of rows) {
+    const item: ServedCopy = {
+      copyId: r.id, name: r.name, ticker: r.ticker, kind: r.kind, backingHeldBy: `${r.backing_held_by} (${r.backing_name})`,
+      chainIds: JSON.parse(r.chain_ids), referenceAddresses: JSON.parse(r.addresses), inherits: r.decision === "inherits",
+      ownAssetId: r.own_asset_id ?? null, approvedAt: String(r.at).slice(0, 10),
+    };
+    out.set(r.original_asset_id, [...(out.get(r.original_asset_id) ?? []), item]);
+  }
+  return out;
+}
+
+/** The AI Analyst's copy work: returned checks to redo first, then Halal assets whose copies have not been surveyed. */
+export async function copyQueue(db: D1Database, limit = SURVEY_BATCH) {
+  const returned = (await db.prepare(
+    `SELECT c.id AS copyId, k.id AS checkId, c.name, c.ticker, c.original_asset_id AS originalAssetId, d.note, d.at AS returnedAt
+     FROM copy_decisions d JOIN copies c ON c.id = d.copy_id JOIN copy_checks k ON k.id = d.check_id
+     WHERE d.decision = 'returned' AND NOT EXISTS (SELECT 1 FROM copy_checks n WHERE n.copy_id = c.id AND n.created_at > k.created_at)
+     ORDER BY d.at`,
+  ).all()).results;
+  const order = PRIORITY_TICKERS.map((t, i) => `WHEN '${t}' THEN ${i}`).join(" ");
+  const survey = (await db.prepare(
+    `WITH cur AS (
+       SELECT r.asset_id, r.status, ROW_NUMBER() OVER (PARTITION BY r.asset_id ORDER BY s.at DESC) AS rn
+       FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved', 'standing')
+       WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return'))
+     SELECT a.id AS assetId, a.name, a.ticker FROM assets a JOIN cur ON cur.asset_id = a.id AND cur.rn = 1 AND cur.status = 'Halal'
+     WHERE NOT EXISTS (SELECT 1 FROM copy_surveys v WHERE v.asset_id = a.id)
+     ORDER BY CASE UPPER(a.ticker) ${order} ELSE ${PRIORITY_TICKERS.length} END, a.id LIMIT ?`,
+  ).bind(limit).all()).results;
+  return { returned, survey };
+}
+
+/** Records that the AI Analyst looked for an asset's copies on the six swap chains. */
+export async function recordSurvey(db: D1Database, b: { assetId?: string; found?: unknown; note?: string }, now = new Date().toISOString()) {
+  const assetId = b.assetId?.trim();
+  const found = Number(b.found);
+  if (!assetId) throw new Refused("assetId is required");
+  if (!Number.isInteger(found) || found < 0) throw new Refused("found must be the number of copies submitted for this asset (0 if none)");
+  if (!(await db.prepare("SELECT 1 FROM assets WHERE id = ?").bind(assetId).first())) throw new Refused(`No token ${assetId}`);
+  await db.prepare("INSERT INTO copy_surveys (asset_id, found, note, at) VALUES (?, ?, ?, ?)").bind(assetId, found, b.note?.trim() || null, now).run();
+}
+
+/** Checks waiting for the Scholar, with the facts and the original's name, oldest first. */
+export async function waitingChecks(db: D1Database) {
+  return (await db.prepare(
+    `SELECT k.*, c.name, c.ticker, c.kind, c.original_asset_id, a.name AS original_name, a.ticker AS original_ticker
+     FROM copy_checks k JOIN copies c ON c.id = k.copy_id JOIN assets a ON a.id = c.original_asset_id
+     WHERE NOT EXISTS (SELECT 1 FROM copy_decisions d WHERE d.check_id = k.id) ORDER BY k.created_at`,
+  ).all<Record<string, any>>()).results;
+}
+
+/** Every decided check, newest first, for the desk's record. */
+export async function decidedChecks(db: D1Database) {
+  return (await db.prepare(
+    `SELECT d.decision, d.note, d.own_asset_id, d.at, c.id AS copy_id, c.name, c.ticker, c.kind, c.original_asset_id, a.name AS original_name,
+       k.backing_held_by, k.backing_name, k.chain_ids
+     FROM copy_decisions d JOIN copies c ON c.id = d.copy_id JOIN copy_checks k ON k.id = d.check_id JOIN assets a ON a.id = c.original_asset_id
+     ORDER BY d.id DESC`,
+  ).all<Record<string, any>>()).results;
+}
+
+/**
+ * Approves, in one go, every waiting check whose facts point plainly to "same as the original" (bridge contract or
+ * issuer, verifiable, no added feature). Custodial or unclear checks are never included. Two queries, however many.
+ */
+export async function approveSuggested(db: D1Database, by: string, now = new Date().toISOString()): Promise<number> {
+  const plain = (await waitingChecks(db)).filter((k) => suggestion(k as CheckFacts).outcome === "inherits");
+  if (plain.length === 0) return 0;
+  await db.batch(plain.map((k) => db.prepare("INSERT OR IGNORE INTO copy_decisions (check_id, copy_id, decision, by_whom, at) VALUES (?, ?, 'inherits', ?, ?)")
+    .bind(k.id, k.copy_id, by, now)));
+  return plain.length;
+}

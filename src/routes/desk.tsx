@@ -9,9 +9,10 @@ import { compare } from "../review/compare";
 import type { Bindings } from "../index";
 import { fastLane, freezeWave, waveProgress } from "../waves";
 import { weeklyReport } from "../report";
-import { CardPage, KeysPage, LibraryPage, NetworksPage, QuestionsPage, QueuePage, RulebookPage, RulesPage, RulingPage } from "../views/pages";
+import { CardPage, CopiesPage, KeysPage, LibraryPage, NetworksPage, QuestionsPage, QueuePage, RulebookPage, RulesPage, RulingPage } from "../views/pages";
 import { loadCatalog } from "../catalog/load";
 import { chainIdFor } from "../chains";
+import { approveSuggested, decidedChecks, decideCopy, waitingChecks, type Decision } from "../copies";
 
 export interface DeskOptions {
   config?: (env: Bindings) => AccessConfig;
@@ -236,6 +237,20 @@ export function createDesk(opts: DeskOptions = {}) {
     ).all<{ network: string; entries: number; tokens: number }>();
     return c.html(<NetworksPage rows={results.map((r) => ({ ...r, chainId: chainIdFor(r.network) }))} />);
   });
+
+  // Copies (token identity, PR 2): whether each bridged or wrapped copy counts as its original asset.
+  desk.get("/copies", async (c) => c.html(<CopiesPage waiting={await waitingChecks(c.env.DB)} decided={await decidedChecks(c.env.DB)} />));
+
+  desk.post("/copies/approve-suggested", async (c) => {
+    await approveSuggested(c.env.DB, c.get("scholar"));
+    return c.redirect("/desk/copies", 303);
+  });
+
+  desk.post("/copies/:id/decide", act(async (db, id, f, by) => {
+    const decision = f.decision as Decision;
+    if (!["inherits", "own_ruling", "returned"].includes(decision)) throw new Refused("Choose one of the three buttons");
+    await decideCopy(db, id, decision, { note: f.note, ownAssetId: f.ownAssetId, by });
+  }, "/desk/copies"));
 
   const clients = async (db: D1Database) =>
     (await db.prepare(
