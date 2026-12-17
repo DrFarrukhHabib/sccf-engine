@@ -85,13 +85,13 @@ const oneClick = (r: Row) => r.confidence === "High" && !(r.open_questions > 0) 
 
 const DraftTable = ({ rows, approve = false, back = "/desk/queue" }: { rows: Row[]; approve?: boolean; back?: string }) => (
   <table class="sortable">
-    <thead><tr><th data-sortable>Token</th><th data-sortable>New result</th><th data-sortable>Old system</th><th data-sortable>Compared</th><th data-sortable>Confidence</th><th></th></tr></thead>
+    <thead><tr><th data-sortable>Token</th><th data-sortable>Old system</th><th data-sortable>New result</th><th data-sortable>Compared</th><th data-sortable>Confidence</th><th></th></tr></thead>
     <tbody>
       {rows.map((r) => (
         <tr {...(approve && oneClick(r) ? { "data-eligible": "1", class: "elig" } : {})}>
           <td class="token" data-sort={String(r.name ?? "").toLowerCase()}><a href={`/desk/rulings/${r.id}`}>{r.name} ({r.ticker})</a><br /><span class="muted">{r.review_type === "Re-review" ? "Re-review" : "First review"}</span></td>
-          <td data-sort={resultKey(r.status, r.code)}><Status status={r.status} code={r.code} /></td>
           <td data-sort={resultKey(r.old_status, r.old_code)}><Status status={r.old_status} code={r.old_code} /></td>
+          <td data-sort={resultKey(r.status, r.code)}><Status status={r.status} code={r.code} /></td>
           <td><Comparison r={r} />{r.open_questions > 0 && <><br /><span class="flag">Question waiting</span></>}
             {approve && oneClick(r) && <><br /><span class="tag-ok" title="Approved when you press the green button above">✓ In one-click approval</span></>}</td>
           <td data-sort={CONFIDENCE_RANK[r.confidence] ?? "9"}>{r.confidence}</td>
