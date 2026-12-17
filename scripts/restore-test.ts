@@ -10,7 +10,7 @@
 //   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID  required for a real run (never printed)
 //   BACKUP_DATE      YYYY-MM-DD; empty = newest backup from today or yesterday (UTC)
 //   KEEP_DATABASE    "true" keeps the spare database afterwards
-//   MAX_WRITES       stop before importing if the estimated writes are above this (default 40000)
+//   MAX_WRITES       stop before importing if the estimated writes are above this (default 60000)
 //   RESTORE_LOCAL=1 with BACKUP_FILE=path  rehearse everything on this computer (no Cloudflare)
 
 import { execFileSync } from "node:child_process";
@@ -19,13 +19,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Dump } from "../src/jobs/daily";
 import { assertSafeTarget, backupDays, liveDatabase, newestBackup, RESTORE_DB_NAME, type DatabaseRef } from "../src/restore/guard";
-import { compareRestore, dumpToSql, engineTables, estimateWrites, formatReport, rowKey, type SchemaRow } from "../src/restore/plan";
+import { compareRestore, dumpToSql, engineTables, estimateWrites, formatReport, keepNewestRankings, RANKINGS_TABLE, rowKey, type SchemaRow } from "../src/restore/plan";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const BUCKET = "sccf-backups";
 const LOCAL = process.env.RESTORE_LOCAL === "1";
 const KEEP = process.env.KEEP_DATABASE === "true";
-const MAX_WRITES = Number(process.env.MAX_WRITES || 40_000);
+const MAX_WRITES = Number(process.env.MAX_WRITES || 60_000);
 const WORK = mkdtempSync(join(tmpdir(), "restore-test-"));
 const live = liveDatabase(readFileSync(join(ROOT, "wrangler.toml"), "utf8"));
 const summary: string[] = [];
@@ -135,8 +135,12 @@ async function main(): Promise<boolean> {
     dumpText = readFileSync(file, "utf8");
     say(`Backup: \`${key}\` (${(Buffer.byteLength(dumpText) / 1e6).toFixed(1)} MB)`);
   }
-  const dump = JSON.parse(dumpText) as Dump;
-  say(`Exported at: ${dump.exportedAt}`);
+  const full = JSON.parse(dumpText) as Dump;
+  say(`Exported at: ${full.exportedAt}`);
+  // Only the newest night of market rankings is restored (the Scholar's decision, 17 December 2026).
+  const { dump, rankings } = keepNewestRankings(full);
+  say(`Market rankings: ${rankings.inBackup} rows over ${rankings.nights} nights in the backup; restoring the newest night only ` +
+    `(${rankings.keptNight ?? "none"}, ${rankings.kept} rows). The engine fetches a new ranking every night; the fast track resumes after 7 nights.`);
 
   // 2. The spare database: a leftover from an earlier run is removed, then a fresh one is made.
   if (!LOCAL) {
@@ -181,7 +185,7 @@ async function main(): Promise<boolean> {
         if (page.length < 5000) break;
       }
     }
-    const report = compareRestore(dump, tables, restored);
+    const report = compareRestore(dump, tables, restored, { [RANKINGS_TABLE]: rankings.inBackup - rankings.kept });
     say();
     say(formatReport(report, "Every table and row"));
 

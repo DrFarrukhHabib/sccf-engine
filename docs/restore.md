@@ -64,11 +64,19 @@ reset. To run it by hand:
 2. Fill in, or leave as they are:
    - **Backup day**: e.g. `2026-12-11`. Empty means the newest backup from today or yesterday (UTC).
    - **Keep the spare database afterwards**: leave unticked, unless you want to look at it in the Cloudflare dashboard.
-   - **max_writes**: leave `60000`. A run uses about 2.8 writes per backup row (49,000 for the 17,777 rows on 17 December 2026); the engine itself uses under 10,000 a day, so 60,000 leaves a safe margin within the account's 100,000.
+   - **max_writes**: leave `60000`. A run uses about 3 writes per restored row. On 17 December 2026 the full backup
+     (17,777 rows) needed about 49,000; with only the newest night of market rankings restored (see below) it needs
+     about 29,500. The engine itself uses under 10,000 a day, so 60,000 leaves a safe margin within the account's 100,000.
 3. **Run workflow**. It takes a few minutes. Open the run and scroll to its **Summary**.
 
-**Passed** means: every table in the database is in the backup; every table has the same number of rows; every row is
-identical, value by value; and three sample rulings (the oldest, a middle one and the newest) came back with all their
+**Only the newest night of market rankings is restored** (your decision, 17 December 2026). The backup keeps all 14
+nights (7,000 rows), and the summary shows them in the column "Left out by design". The rankings are fetched again every
+night, the Top 500 lists are kept separately and restored in full, and leaving out the older nights saves about 40% of
+the writes. The only effect after a real restore: the fast track (tokens in the top 100 for 7 nights in a row) pauses
+until 7 new nights have built up, about a week.
+
+**Passed** means: every table in the database is in the backup; every table has the same number of rows (apart from
+the older rankings left out by design); every row is identical, value by value; and three sample rulings (the oldest, a middle one and the newest) came back with all their
 signatures and events. The summary also gives the number of tokens with an approved ruling, to compare with the
 Approved tab on the desk on the backup's date. It can be slightly lower on the desk, because withdrawn or returned rulings
 are not shown there as approved.
@@ -142,7 +150,8 @@ This does not change the damaged database. It builds a checked copy beside it an
    `/health/status`.
 5. **Redo what was lost.** Anything after the backup's time (03:17 UTC that night) is not in the copy: approvals,
    returns and drafts from that day. Restart the AI Analyst task; it drafts again whatever is missing. Re-approve
-   rulings you had approved after the backup.
+   rulings you had approved after the backup. The fast track starts again after 7 nights (only the newest night of
+   rankings is restored); the ranking line on the status box is green from the first night.
 6. **Afterwards, with Claude:**
    - The live database is now called `sccf-restore-test` in Cloudflare. The restore test's safety guard sees that its
      ID is the live one and will refuse to touch it, so a monthly run fails safely instead of deleting it. Ask Claude
@@ -156,7 +165,7 @@ This does not change the damaged database. It builds a checked copy beside it an
 - `scripts/restore-test.ts`, run by `.github/workflows/restore-test.yml`: lists `exports/<day>/` through the R2 API,
   downloads with `wrangler r2 object get`, removes a leftover spare database, `wrangler d1 create sccf-restore-test`,
   `d1 migrations apply` (migrations only; `deploy:cf` would also load the catalog, code-review item 18), checks every
-  table is empty, `src/restore/plan.ts` `dumpToSql`, `d1 execute --file`, reads every table back in pages of 5,000,
+  table is empty, `keepNewestRankings` (only the newest night of `market_snapshots`), `src/restore/plan.ts` `dumpToSql`, `d1 execute --file`, reads every table back in pages of 5,000,
   `compareRestore`, spot checks, report to the run summary, `d1 delete`.
 - wrangler runs in a temporary folder with a settings file naming only the spare database; `assertSafeTarget`
   guards every changing step. The SQL file route is used because restoring inside the Worker (`restoreExport`) is
