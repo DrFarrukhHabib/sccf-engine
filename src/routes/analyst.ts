@@ -10,6 +10,7 @@ import type { Bindings } from "../index";
 import { backfillList } from "../backfill";
 import { weeklyReport } from "../report";
 import { fastLane, MATCHES, RANKS } from "../waves";
+import { linkQueue, proposeLink } from "../wraplinks";
 import { Conflict, copyQueue, recordSurvey, submitCopyCheck, validateCopy, type CopySubmission } from "../copies";
 
 const BATCH = 15;
@@ -125,7 +126,8 @@ analyst.get("/queue", async (c) => {
     .bind(BATCH).all();
   const backfill = await backfillList(db, BACKFILL);
   const copies = await copyQueue(db);
-  return c.json({ redrafts: redrafts.results, requests: requests.results, fastLane: lane, firstReviews: firstReviews.results, reReviews: reReviews.results, unlisted: unlisted.results, backfill, copies });
+  const wrapLinks = await linkQueue(db);
+  return c.json({ redrafts: redrafts.results, requests: requests.results, fastLane: lane, firstReviews: firstReviews.results, reReviews: reReviews.results, unlisted: unlisted.results, backfill, copies, wrapLinks });
 });
 
 /** The week's work in numbers, for the weekly check-in. */
@@ -281,7 +283,10 @@ analyst.post("/drafts", async (c) => {
   } catch (e) {
     return c.json(fail((e as Error).message), 422);
   }
+  /** The original a WRAP draft took its ruling from: stored with the draft, so the copy can follow it later. */
+  let underlying: { assetId: string; hasFeature: boolean } | null = null;
   if (outcome.route === "UNDERLYING" || outcome.route === "UNDERLYING_AND_FEATURE") {
+    underlying = { assetId: b.underlyingAssetId!, hasFeature: outcome.route === "UNDERLYING_AND_FEATURE" };
     const under = b.underlyingAssetId ? await approvedRuling(db, b.underlyingAssetId) : null;
     if (!under) return c.json(fail(b.underlyingAssetId
       ? `underlyingAssetId ${b.underlyingAssetId} has no approved ruling yet: review the original token first, or raise a question`
@@ -371,6 +376,8 @@ analyst.post("/drafts", async (c) => {
     ...(b.networks ?? []).map((n) =>
       db.prepare("INSERT OR IGNORE INTO network_addresses (asset_id, ruling_id, network, address, source, checked_at) VALUES (?, ?, ?, ?, 'analyst', ?)")
         .bind(b.assetId, id, n.network.trim(), n.address.trim(), now)),
+    ...(underlying ? [db.prepare("INSERT INTO ruling_underlying (ruling_id, underlying_asset_id, has_feature) VALUES (?, ?, ?)")
+      .bind(id, underlying.assetId, underlying.hasFeature ? 1 : 0)] : []),
   ]);
 
   // An unchanged re-review is confirmed under the Scholar's standing approval (his decision of 10 December 2026);
@@ -483,6 +490,18 @@ analyst.get("/copies", async (c) => {
      FROM copies c WHERE c.original_asset_id = ? ORDER BY c.id`,
   ).bind(assetId).all<{ copyId: string; name: string; ticker: string; kind: string; latest: string | null }>();
   return c.json(results.map((r) => ({ ...r, latest: r.latest ?? "waiting" })));
+});
+
+/** Proposes the original of a wrapped token ruled before links were stored (`wrapLinks.unlinked`). The Scholar confirms. */
+analyst.post("/wrap-links", async (c) => {
+  try {
+    const id = await proposeLink(c.env.DB, await c.req.json<Record<string, any>>().catch(() => ({})));
+    return c.json({ id }, 201);
+  } catch (e) {
+    if (e instanceof Conflict) return c.json(fail(e.message), 409);
+    if (e instanceof Refused) return c.json(fail(e.message), 422);
+    throw e;
+  }
 });
 
 /** Records that an asset's copies on the six swap chains were looked for (found may be 0). */

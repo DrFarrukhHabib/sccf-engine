@@ -785,3 +785,17 @@ describe("Copies tab", () => {
     expect(await (await desk("/desk/copies")).text()).toContain("Same as the original");
   });
 });
+
+describe("Copies tab: links for older wrapped tokens", () => {
+  it("shows a proposed link and records the Scholar's confirmation", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class) VALUES ('SCCF-0884', 'Link Original', 'LOR', 'NATIVE'), ('SCCF-0883', 'Wrapped Link', 'WLOR', 'WRAP')").run();
+    await db.prepare("INSERT INTO wrap_link_proposals (id, copy_asset_id, original_asset_id, has_feature, note, at) VALUES ('WLP-1', 'SCCF-0883', 'SCCF-0884', 0, 'Backed one-for-one.', '2026-12-17')").run();
+    const html = await (await desk("/desk/copies")).text();
+    expect(html).toContain("Wrapped Link (WLOR)");
+    expect(html).toContain("copy of Link Original");
+    expect((await desk("/desk/wrap-links/WLP-1/decide", form({ decision: "rejected" }))).status).toBe(422);
+    expect((await desk("/desk/wrap-links/WLP-1/decide", form({ decision: "confirmed" }))).status).toBe(303);
+    expect(await db.prepare("SELECT decision, by_whom FROM wrap_link_decisions WHERE proposal_id = 'WLP-1'").first()).toEqual({ decision: "confirmed", by_whom: CFG.email });
+    expect(await (await desk("/desk/copies")).text()).not.toContain("Wrapped Link (WLOR)");
+  });
+});

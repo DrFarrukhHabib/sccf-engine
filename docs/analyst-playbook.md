@@ -11,7 +11,7 @@ Base URL: `https://sccf-engine.doctorfarrukhhabib.workers.dev/analyst`. In the S
 | Call | Use |
 | --- | --- |
 | `GET /catalog` | The live check questions by section: `{version, sections: {KEY: [{id, type, question, ifYes, ifNotFound, judgment}]}}`. Narrow with `?section=ZERO,FIAT`. Read ZERO and the token's section before answering. |
-| `GET /queue` | `redrafts` first (tokens the Scholar returned or reopened that have no newer draft yet: `{questionId, assetId, name, ticker, note, answeredAt, supersedes}`), then in priority order: `requests` (tokens the Scholar asked for), `fastLane` (tokens in the top 100 on each of the last 7 nightly rankings that are outside the frozen wave and not yet reviewed; `assetId` is set if already registered), `firstReviews` (registered tokens with no ruling, in the frozen wave's rank order; unranked last), `unlisted` (tokens in the frozen wave not yet registered, by rank), `reReviews` (due within 30 days), `backfill` (approved rulings from before 25 November 2026 that lack the full summary or the contract addresses: `{id, rulingId, missing}`). Up to 15 each (backfill up to 10). Also `copies`: `{returned, survey}` (see "Copies"). |
+| `GET /queue` | `redrafts` first (tokens the Scholar returned or reopened that have no newer draft yet: `{questionId, assetId, name, ticker, note, answeredAt, supersedes}`), then in priority order: `requests` (tokens the Scholar asked for), `fastLane` (tokens in the top 100 on each of the last 7 nightly rankings that are outside the frozen wave and not yet reviewed; `assetId` is set if already registered), `firstReviews` (registered tokens with no ruling, in the frozen wave's rank order; unranked last), `unlisted` (tokens in the frozen wave not yet registered, by rank), `reReviews` (due within 30 days), `backfill` (approved rulings from before 25 November 2026 that lack the full summary or the contract addresses: `{id, rulingId, missing}`). Up to 15 each (backfill up to 10). Also `copies`: `{returned, survey}` (see "Copies"), and `wrapLinks`: `{unlinked, followOriginal}` (see "Wrapped tokens and their originals"). |
 | `GET /assets?q=` | Find a registered token's SCCF id by name or ticker: `[{id, name, ticker, class, approved}]`. Use it for a wrapped token's `underlyingAssetId`. |
 | `POST /assets` | Register a token from `unlisted` before reviewing it: `{cmcId, coingeckoId, name, ticker, class}`. Returns its new SCCF id. Refused if it is already registered. |
 | `POST /requests/:id/done` | Close a Scholar token request once its token is drafted: `{result}` (one line, e.g. "Registered as SCCF-0170 and drafted"). |
@@ -25,6 +25,7 @@ Base URL: `https://sccf-engine.doctorfarrukhhabib.workers.dev/analyst`. In the S
 | `POST /copies` | Submit a copy check (see "Copies"). Returns `{copyId, checkId}`. |
 | `GET /copies?assetId=` | The copies already recorded for an asset, with their latest state (`waiting`, `inherits`, `own_ruling`, `returned`). |
 | `POST /copies/surveys` | Record that you looked for an asset's copies: `{assetId, found, note}` (`found` may be 0). |
+| `POST /wrap-links` | Propose the original of an older wrapped token: `{copyAssetId, originalAssetId, hasFeature, note}`. |
 | `POST /snapshot` | Store a CoinMarketCap rank snapshot (`{listings}` or empty to fetch with the engine's key). |
 
 ## Start of every run: the Scholar's answers
@@ -99,6 +100,13 @@ The protocol swaps only on six chains: Ethereum (chain id 1), Optimism (10), BNB
 **After a return:** submit a new check with the same `copyId`, following the Scholar's note.
 
 Never guess: an unknown fact is `not_found`. The engine never approves a copy by itself.
+
+## Wrapped tokens and their originals
+
+A wrapped or bridged token with its own ruling (for example WBTC) follows its original's current ruling. A WRAP draft's `underlyingAssetId` is stored with the draft for this. Two lists in `GET /queue` → `wrapLinks`, done with the re-reviews:
+
+- **`followOriginal`:** linked tokens whose original's ruling changed after the token's own approval. Re-review each one as usual (`supersedes` = its current ruling, same `underlyingAssetId`), so its own text catches up with the original.
+- **`unlinked`:** wrapped tokens ruled before links were stored. For each, find the original it copies (`GET /assets?q=`), and propose it with `POST /wrap-links`: `copyAssetId`, `originalAssetId`, `hasFeature` (`true` if it adds yield or another feature, as answered in WRAP-4), and a one-sentence `note` with its source. The Scholar confirms on the desk. If he rejected an earlier proposal, his note is in `rejectedNote`: follow it.
 
 ## Research standard (the engine enforces the first three)
 
