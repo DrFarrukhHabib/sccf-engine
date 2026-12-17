@@ -653,7 +653,7 @@ const ANSWER: Record<string, string> = { yes: "Yes", no: "No", not_found: "Not f
 const DECISION: Record<string, string> = { inherits: "Same as the original", own_ruling: "Needs its own ruling", returned: "Returned" };
 
 /** Copy checks: does a bridged or wrapped token count as its original asset? The Scholar decides each one. */
-export const CopiesPage = ({ waiting, decided }: { waiting: Row[]; decided: Row[] }) => {
+export const CopiesPage = ({ waiting, decided, links = [] }: { waiting: Row[]; decided: Row[]; links?: Row[] }) => {
   const plain = waiting.filter((k) => suggestion(k as CheckFacts).outcome === "inherits").length;
   return (
     <Layout title="Copies" active="/desk/copies">
@@ -700,6 +700,25 @@ export const CopiesPage = ({ waiting, decided }: { waiting: Row[]; decided: Row[
           );
         })}
       </Section>
+      {links.length > 0 && (
+        <Section cls="s-q" num="2" title="Wrapped tokens with their own ruling: confirm the original" count={links.length}
+          hint="These tokens were ruled before the link to their original was stored. Once confirmed, each one follows its original's current ruling (the stricter of the two if it adds a feature).">
+          {links.map((l) => (
+            <div class="card">
+              <h3 style="margin-top:0">{l.copy_name} ({l.copy_ticker}) <span class="muted">→ copy of {l.original_name} ({l.original_ticker}, {l.original_asset_id})</span></h3>
+              <p>{l.note}</p>
+              <p class="muted">{l.has_feature ? "Adds a feature: it will take the stricter of its own ruling and the original's." : "No added feature: it will show the original's ruling."}</p>
+              <form method="post" action={`/desk/wrap-links/${l.id}/decide`}>
+                <textarea name="note" rows={1} placeholder="Note (required to reject)"></textarea>
+                <p style="margin:10px 0 0">
+                  <button class="approve" name="decision" value="confirmed">✓ Confirm</button>{" "}
+                  <button class="ghost" name="decision" value="rejected">Reject</button>
+                </p>
+              </form>
+            </div>
+          ))}
+        </Section>
+      )}
       <Section cls="s-ret" title="Decided" count={decided.length}>
         {decided.length === 0 ? <p class="empty">Nothing here.</p> : (
           <table class="sortable">

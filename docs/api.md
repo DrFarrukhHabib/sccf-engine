@@ -65,6 +65,7 @@ Every endpoint returns rulings in this one shape, the same for every client. Sho
 | `name`, `ticker` | Display name and ticker. Tickers are not unique across all tokens. |
 | `coingeckoId` | CoinGecko id, when known. |
 | `networks` | Chains and contract addresses given with this ruling (`address` is `native` for a chain's own coin). May be empty for older records. `chainId` is the EIP-155 chain id for the six swap chains (1 Ethereum, 10 Optimism, 56 BNB Chain, 137 Polygon PoS, 8453 Base, 42161 Arbitrum One) and `null` for every other network; on those six chains a contract address is given in lowercase. `verified` is `false`: these addresses were found during research and are not checked on-chain by the Screener. Use them only as a cross-check; never use them alone to decide whether a swap is allowed. |
+| `inheritsFrom` | Present on a wrapped or bridged token that has its own record but follows its original's current ruling (for example WBTC follows Bitcoin): the original's `assetId`. Without an added feature it shows the original's status; with one, the stricter of its own and the original's. When its own approved text no longer fits, the original's texts are shown, except `whatItIs`, which stays the copy's own. If the original has no published ruling, such a copy has none either (`404`, "Not yet rated"). |
 | `copies` | Bridged and wrapped copies of this asset that a Shariah Scholar has decided on (see below). Empty when none. |
 | `class` | The SCCF category that ruled it (e.g. `FIAT` stablecoin, `NATIVE` chain coin, `EXCH` exchange or governance token, `UTIL` utility, `MEME`). |
 | `status` | One of `Halal`, `Doubtful`, `Haram`, `Haram: not an asset`, `Check the company` (tokenized shares: screen the company). |
@@ -162,7 +163,7 @@ GET /v1/changes?since=2026-12-01T00:00:00Z
     ]
   }
 ```
-- `change` is `approved`, `withdrawn` or `copies`. For `copies`, the record carries the new `copies` list.
+- `change` is `approved`, `withdrawn`, `copies` (the record carries the new `copies` list) or `inherited` (a token with `inheritsFrom` changed because its original's ruling changed).
 - `ruling` is the record now in force: after a withdrawal it is the earlier approved ruling, or `null` if the token now has none (show "Not yet rated").
 - Keep `until` and send it as `since` next time. `until` stops a minute in the past, so a change made in the last minute arrives with the next sync. A change may occasionally arrive twice (replacing the record again is harmless); none is ever skipped.
 

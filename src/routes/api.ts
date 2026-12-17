@@ -4,6 +4,7 @@ import { footerFor, type PublicCard } from "../public/build";
 import type { Bindings } from "../index";
 import { chainIdFor, isSwapChainId, servedAddress, SWAP_CHAINS } from "../chains";
 import { servedCopies, type ServedCopy } from "../copies";
+import { strictness, wrapLinks, type Link } from "../wraplinks";
 
 const POWERED_BY = "Najm Screener";
 const DISCLAIMER = "Preliminary: prepared with AI and not yet reviewed by a Shariah Scholar; it may contain errors.";
@@ -78,17 +79,44 @@ function present(r: Row, networks: Networks, copies: Copies) {
     footer: footerFor(approvedAt, lastReviewed), criteria: "SCCF 1.0",
   };
 }
-type Item = ReturnType<typeof present> & { lastApproved?: { status: string; approvedAt: string | null } };
+type Item = ReturnType<typeof present> & { lastApproved?: { status: string; approvedAt: string | null }; inheritsFrom?: string };
+
+/**
+ * A wrapped or bridged copy with its own ruling follows its original's current ruling (Scholar's decision, 17 December
+ * 2026). Without an added feature it shows the original's status; with one, the stricter of its own and the original's.
+ * When the copy's own approved text no longer matches, the original's approved texts are shown, except "What it is",
+ * which stays the copy's own; nothing new is written. A copy without a feature whose original has no published ruling
+ * is not served ("Not yet rated"), until the original is ruled again.
+ */
+function follow(copy: Item, original: Item | undefined, link: Link): Item | null {
+  if (!original) return link.hasFeature ? copy : null;
+  const own = strictness(copy.status), theirs = strictness(original.status);
+  const borrow = link.hasFeature ? theirs > own : theirs !== own;
+  if (!borrow) return link.hasFeature ? copy : { ...copy, inheritsFrom: original.assetId };
+  const ownWhat = copy.tiles.find((t: any) => t?.title === "What it is");
+  return {
+    ...copy, inheritsFrom: original.assetId,
+    status: original.status, usageLine: original.usageLine,
+    summary: { ...original.summary, whatItIs: copy.summary.whatItIs },
+    tiles: original.tiles.map((t: any) => (t?.title === "What it is" && ownWhat ? ownWhat : t)) as Item["tiles"],
+    activity: original.activity, approvedAt: original.approvedAt, lastReviewed: original.lastReviewed, footer: original.footer,
+    updatedAt: original.updatedAt > copy.updatedAt ? original.updatedAt : copy.updatedAt,
+  };
+}
 
 /**
  * The record in force for each asset: the newest approval (as of `asOf`), or for a preliminary client a newer draft.
- * `assetIds` narrows it to some assets. Always a fixed number of database queries (at most four), however many assets,
+ * `assetIds` narrows it to some assets. Always a fixed number of database queries (at most five), however many assets,
  * because the free plan allows only 50 queries per request.
  */
 async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary: boolean; assetIds?: string[] }): Promise<Item[]> {
   if (opts.assetIds && opts.assetIds.length === 0) return [];
   const asOf = opts.asOf ? `${opts.asOf}T23:59:59.999Z` : "9999-12-31";
-  const ids = opts.assetIds ? JSON.stringify(opts.assetIds) : null;
+  const links = await wrapLinks(db, asOf);
+  // A copy's original is read too, even when only the copy was asked for.
+  const wanted = opts.assetIds ? new Set(opts.assetIds) : null;
+  const scope = opts.assetIds ? [...new Set([...opts.assetIds, ...opts.assetIds.flatMap((id) => (links.has(id) ? [links.get(id)!.originalAssetId] : []))])] : undefined;
+  const ids = scope ? JSON.stringify(scope) : null;
   const only = (col: string, param: string) => (ids ? `AND ${col} IN (SELECT value FROM json_each(${param}))` : "");
   const signedRows = (await db.prepare(`SELECT ${COLS} FROM (${SIGNED}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id
       WHERE x.rn = 1 ${only("x.asset_id", "?2")} ORDER BY x.asset_id`).bind(...(ids ? [asOf, ids] : [asOf])).all<Row>()).results;
@@ -97,9 +125,15 @@ async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary
     FROM network_addresses n WHERE 1 = 1 ${only("n.asset_id", "?1")} ORDER BY n.network, n.address`);
   for (const n of (await (ids ? addr.bind(ids) : addr).all<AddressRow>()).results)
     nets.set(n.asset_id, [...(nets.get(n.asset_id) ?? []), n]);
-  const copies = await servedCopies(db, opts.assetIds, asOf);
+  const copies = await servedCopies(db, scope, asOf);
   const signed = new Map(signedRows.map((r) => [r.asset_id, r]));
-  const items = new Map<string, Item>([...signed].map(([k, r]) => [k, present(r, nets, copies)]));
+  const approved = new Map<string, Item>([...signed].map(([k, r]) => [k, present(r, nets, copies)]));
+  const items = new Map<string, Item>();
+  for (const [k, item] of approved) {
+    const link = links.get(k);
+    const shown = link && item.class === "WRAP" ? follow(item, approved.get(link.originalAssetId), link) : item;
+    if (shown) items.set(k, shown);
+  }
   // On a past date, the next review date held then is not recorded; today's would mislead.
   if (opts.asOf) for (const item of items.values()) item.nextReview = null;
   if (opts.preliminary && !opts.asOf) {
@@ -113,7 +147,7 @@ async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary
       items.set(d.asset_id, item);
     }
   }
-  return [...items.values()].sort((a, b) => a.assetId.localeCompare(b.assetId));
+  return [...items.values()].filter((r) => !wanted || wanted.has(r.assetId)).sort((a, b) => a.assetId.localeCompare(b.assetId));
 }
 
 async function sha256(text: string): Promise<string> {
@@ -225,7 +259,7 @@ api.get("/lookup", async (c) => {
  */
 export const BOOKMARK_LAG_MS = 60_000;
 /** `copies`: the token's list of approved copies changed (the record carries the new list). */
-type Change = "approved" | "withdrawn" | "copies";
+type Change = "approved" | "withdrawn" | "copies" | "inherited";
 const bookmarkNow = () => new Date(Date.now() - BOOKMARK_LAG_MS).toISOString();
 
 /**
@@ -254,6 +288,13 @@ api.get("/changes", async (c) => {
   ).bind(since, until).all<{ asset_id: string; at: string; change: Change }>();
   const latest = new Map<string, { at: string; change: Change }>();
   for (const r of results) latest.set(r.asset_id, { at: r.at, change: r.change });
+  // A linked copy follows its original, so a change to the original is also a change to its copies.
+  const links = await wrapLinks(db);
+  for (const [copy, link] of links) {
+    const o = latest.get(link.originalAssetId);
+    if (o && (o.change === "approved" || o.change === "withdrawn") && !(latest.get(copy) && latest.get(copy)!.at >= o.at))
+      latest.set(copy, { at: o.at, change: "inherited" });
+  }
   const records = new Map((await currentRulings(db, { preliminary: false, assetIds: [...latest.keys()] })).map((r) => [r.assetId, r]));
   const changes = [...latest].sort((a, b) => a[1].at.localeCompare(b[1].at))
     .map(([assetId, ev]) => ({ assetId, change: ev.change, changedAt: ev.at, ruling: records.get(assetId) ?? null }));

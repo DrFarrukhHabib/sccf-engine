@@ -429,12 +429,17 @@ describe("wrapped tokens take the underlying's ruling", () => {
     expect(body).toMatchObject({ status: "Halal", code: "H1", decidingCheckId: "WRAP-5" });
     const card = JSON.parse((await db.prepare("SELECT card_json FROM public_fields WHERE ruling_id = ?").bind(body.rulingId).first<{ card_json: string }>())!.card_json);
     expect(card.tiles.every((t: any) => t.line.length > 0)).toBe(true);
+    // The original is stored with the draft, so the copy can follow it later.
+    expect(await db.prepare("SELECT underlying_asset_id, has_feature FROM ruling_underlying WHERE ruling_id = ?").bind(body.rulingId).first())
+      .toEqual({ underlying_asset_id: "SCCF-0013", has_feature: 0 });
   });
 
   it("WRAP-4 takes the stricter of the underlying and the added feature", async () => {
     const res = await post("/analyst/drafts", { ...wbtc, answers: { ...wbtc.answers, "WRAP-4": "yes" }, feature: { section: "LST", answers: { "LST-1": "yes" } } });
     expect(res.status).toBe(201);
-    expect((await res.json()) as any).toMatchObject({ status: "Haram", code: "R1", decidingCheckId: "WRAP-4" });
+    const body = (await res.json()) as any;
+    expect(body).toMatchObject({ status: "Haram", code: "R1", decidingCheckId: "WRAP-4" });
+    expect((await db.prepare("SELECT has_feature FROM ruling_underlying WHERE ruling_id = ?").bind(body.rulingId).first<{ has_feature: number }>())?.has_feature).toBe(1);
   });
 
   it("refuses a wrapped token whose underlying has no approved ruling", async () => {

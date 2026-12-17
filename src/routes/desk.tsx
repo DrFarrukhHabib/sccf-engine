@@ -13,6 +13,7 @@ import { CardPage, CopiesPage, KeysPage, LibraryPage, NetworksPage, QuestionsPag
 import { loadCatalog } from "../catalog/load";
 import { chainIdFor } from "../chains";
 import { approveSuggested, decidedChecks, decideCopy, waitingChecks, type Decision } from "../copies";
+import { decideLink, pendingLinks } from "../wraplinks";
 
 export interface DeskOptions {
   config?: (env: Bindings) => AccessConfig;
@@ -239,7 +240,12 @@ export function createDesk(opts: DeskOptions = {}) {
   });
 
   // Copies (token identity, PR 2): whether each bridged or wrapped copy counts as its original asset.
-  desk.get("/copies", async (c) => c.html(<CopiesPage waiting={await waitingChecks(c.env.DB)} decided={await decidedChecks(c.env.DB)} />));
+  desk.get("/copies", async (c) => c.html(<CopiesPage waiting={await waitingChecks(c.env.DB)} decided={await decidedChecks(c.env.DB)} links={await pendingLinks(c.env.DB)} />));
+
+  desk.post("/wrap-links/:id/decide", act(async (db, id, f, by) => {
+    if (f.decision !== "confirmed" && f.decision !== "rejected") throw new Refused("Choose Confirm or Reject");
+    await decideLink(db, id, f.decision, { note: f.note, by });
+  }, "/desk/copies"));
 
   desk.post("/copies/approve-suggested", async (c) => {
     await approveSuggested(c.env.DB, c.get("scholar"));
