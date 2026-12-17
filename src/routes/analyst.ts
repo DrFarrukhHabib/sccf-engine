@@ -281,7 +281,9 @@ analyst.post("/drafts", async (c) => {
   }
   if (outcome.route === "UNDERLYING" || outcome.route === "UNDERLYING_AND_FEATURE") {
     const under = b.underlyingAssetId ? await approvedRuling(db, b.underlyingAssetId) : null;
-    if (!under) return c.json(fail("A wrapped token needs underlyingAssetId with an approved ruling"), 422);
+    if (!under) return c.json(fail(b.underlyingAssetId
+      ? `underlyingAssetId ${b.underlyingAssetId} has no approved ruling yet: review the original token first, or raise a question`
+      : "A wrapped token needs underlyingAssetId: the SCCF id of the original token it copies (for WBTC, Bitcoin's SCCF id), which must have an approved ruling. Find it with GET /analyst/assets?q=<name or ticker>"), 422);
     let result = under;
     if (outcome.route === "UNDERLYING_AND_FEATURE") {
       if (!b.feature) return c.json(fail("WRAP-4: submit the added feature's table in `feature`"), 422);
@@ -422,6 +424,20 @@ analyst.post("/questions", async (c) => {
 });
 
 /** Registers a token from the market list (`unlisted`) so it can be reviewed. Takes the next SCCF id. */
+/** Find a registered token's SCCF id by name or ticker (e.g. the original token behind a wrapped copy). */
+analyst.get("/assets", async (c) => {
+  const q = (c.req.query("q") ?? "").trim();
+  if (q.length < 2) return c.json(fail("q must be at least 2 characters: a name or ticker"), 422);
+  const like = `%${q.replace(/[%_]/g, "")}%`;
+  const { results } = await c.env.DB.prepare(
+    `SELECT a.id, a.name, a.ticker, a.class,
+       EXISTS (SELECT 1 FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved', 'standing')
+               WHERE r.asset_id = a.id AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')) AS approved
+     FROM assets a WHERE UPPER(a.ticker) = UPPER(?) OR a.name LIKE ? ORDER BY (UPPER(a.ticker) = UPPER(?)) DESC, a.id LIMIT 10`,
+  ).bind(q, like, q).all<{ id: string; name: string; ticker: string; class: string; approved: number }>();
+  return c.json(results.map((r) => ({ ...r, approved: r.approved === 1 })));
+});
+
 analyst.post("/assets", async (c) => {
   const db = c.env.DB;
   const b = await c.req.json<{ cmcId?: string; coingeckoId?: string; name?: string; ticker?: string; class?: string }>();
