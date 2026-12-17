@@ -730,3 +730,16 @@ describe("the desk can send a test alert email", () => {
     expect(after).toContain("Test email not sent");
   });
 });
+
+describe("To do tables read from old to new", () => {
+  it("shows the Old system column before the New result column, header and cells alike", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class, old_status, old_code) VALUES ('SCCF-0997', 'Order Coin', 'ORD', 'NATIVE', 'Doubtful', 'D1')").run();
+    await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, deciding_check, created_at)
+      VALUES ('OR-1', 'SCCF-0997', '1.0', 'Halal', 'H1', 'High', 'First', 'NATIVE-5', '2026-12-17')`).run();
+    const html = await (await desk("/desk/queue")).text();
+    const head = html.slice(html.indexOf("<thead>"));
+    expect(head.indexOf("Old system")).toBeLessThan(head.indexOf("New result"));
+    const row = html.slice(html.indexOf("Order Coin (ORD)"));
+    expect(row.indexOf("D1")).toBeLessThan(row.indexOf("H1"));
+  });
+});
