@@ -1,0 +1,53 @@
+# Restore test (launch checklist stage 3). Restores one nightly backup into the spare database
+# "sccf-restore-test", compares every table and row with the backup, then deletes the spare database.
+# The live database "sccf" is never named in any command (scripts/restore-test.ts, src/restore/guard.ts).
+# How to run it and what to do with the result: docs/restore.md.
+name: restore-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      backup_date:
+        description: "Backup day, e.g. 2026-12-11. Leave empty for the newest backup (today or yesterday, UTC)."
+        required: false
+        default: ""
+      keep_database:
+        description: "Keep the spare database afterwards (to look at it in the dashboard)"
+        type: boolean
+        default: false
+      max_writes:
+        description: "Stop before importing if the import would use more writes than this (free plan: 100,000 a day)"
+        required: false
+        default: "40000"
+  schedule:
+    # Monthly, 00:37 UTC on the 2nd (04:37 Dubai): just after the free plan's daily limits reset,
+    # restoring the backup made the night before.
+    - cron: "37 0 2 * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restore-test
+  cancel-in-progress: false
+
+jobs:
+  restore-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Check the safety guard
+        run: npx vitest run test/restore-guard.test.ts test/restore.test.ts
+      - name: Restore test
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_RESTORE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          BACKUP_DATE: ${{ inputs.backup_date }}
+          KEEP_DATABASE: ${{ inputs.keep_database }}
+          MAX_WRITES: ${{ inputs.max_writes || '40000' }}
+        run: npx tsx scripts/restore-test.ts
