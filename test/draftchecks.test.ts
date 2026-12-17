@@ -84,3 +84,16 @@ describe("malformed input is refused clearly, not with a server error", () => {
     expect((await post("/analyst/questions", { ...q, assetId: "DC-1" })).status).toBe(201);
   });
 });
+
+describe("a wrapped token's refusal says exactly what to send", () => {
+  it("names underlyingAssetId and the Scholar's example when it is missing", async () => {
+    const res = await post("/analyst/drafts", { assetId: "DC-1", section: "WRAP", confidence: "High",
+      answers: { "ZERO-1": "yes", "ZERO-2": "yes", "ZERO-3": "no", "ZERO-4": "no", "WRAP-1": "no", "WRAP-2": "no", "WRAP-3": "no", "WRAP-4": "no", "WRAP-OUT": "no" },
+      evidence: Object.fromEntries(["ZERO-1", "ZERO-2"].map((id) => [id, { evidence: `x ${id}`, sourceUrl: `https://example.org/${id}`, accessedAt: "2026-12-01" }])), briefing: BRIEF,
+      networks: [{ network: "Ethereum", address: "0x0000000000000000000000000000000000000001" }],
+      publicFields: { what: "a wrapped coin", why: "It follows the original.", how: "Use it as the original." } });
+    const json = (await res.json()) as any; const msg = (json.error ?? JSON.stringify(json)) as string;
+    expect(msg).toContain("underlyingAssetId");
+    expect(msg).toMatch(/Bitcoin's SCCF id/);
+  });
+});

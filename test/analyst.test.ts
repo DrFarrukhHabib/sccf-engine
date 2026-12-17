@@ -544,3 +544,14 @@ describe("no duplicate rulings, and every draft names the token's networks", () 
     expect((await rawPost("/analyst/drafts", missing)).status).toBe(422);
   });
 });
+
+describe("the AI Analyst can look up a token's SCCF id", () => {
+  it("GET /assets?q= finds by name or ticker and says whether it has an approved ruling", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class) VALUES ('SCCF-0998', 'Bitcoin Lookalike', 'BTCX', 'NATIVE')").run();
+    const res = await call("/analyst/assets?q=btcx");
+    expect(res.status).toBe(200);
+    const list = (await res.json()) as any[];
+    expect(list).toEqual([expect.objectContaining({ id: "SCCF-0998", name: "Bitcoin Lookalike", ticker: "BTCX", approved: false })]);
+    expect((await call("/analyst/assets?q=a")).status).toBe(422);
+  });
+});
