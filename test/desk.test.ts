@@ -743,3 +743,22 @@ describe("To do tables read from old to new", () => {
     expect(row.indexOf("D1")).toBeLessThan(row.indexOf("H1"));
   });
 });
+
+describe("Network names report", () => {
+  it("lists each stored network name with its swap chain, and other networks apart", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class) VALUES ('SCCF-0996', 'Net Coin', 'NET', 'UTIL')").run();
+    for (const [network, address] of [["BSC", "0x1"], ["Arbitrum Nova", "0x2"], ["Solana", "So1"]])
+      await db.prepare("INSERT INTO network_addresses (asset_id, network, address) VALUES ('SCCF-0996', ?, ?)").bind(network, address).run();
+    const res = await desk("/desk/networks");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const mapped = html.slice(html.indexOf("Names that map to a swap chain"), html.indexOf("Other networks"));
+    const other = html.slice(html.indexOf("Other networks"));
+    expect(mapped).toContain("BSC");
+    expect(mapped).toContain("BNB Chain (56)");
+    expect(other).toContain("Arbitrum Nova");
+    expect(other).toContain("Solana");
+    expect(mapped).not.toContain("Arbitrum Nova");
+    expect(await (await desk("/desk/library")).text()).toContain('href="/desk/networks"');
+  });
+});

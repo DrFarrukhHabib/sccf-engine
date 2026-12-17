@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { hashKey } from "../auth/keys";
 import { footerFor, type PublicCard } from "../public/build";
 import type { Bindings } from "../index";
+import { chainIdFor, isSwapChainId, servedAddress, SWAP_CHAINS } from "../chains";
 
 const POWERED_BY = "Najm Screener";
 const DISCLAIMER = "Preliminary: prepared with AI and not yet reviewed by a Shariah Scholar; it may contain errors.";
@@ -48,10 +49,14 @@ function addressesFor(rows: AddressRow[], rulingId: string) {
   const own = rows.filter((n) => n.ruling_id === rulingId);
   const chosen = own.length ? own : rows.filter((n) => n.approved === 1);
   const seen = new Set<string>();
-  return chosen.filter((n) => {
-    const k = `${n.network.toLowerCase()}|${n.address.toLowerCase()}`;
+  return chosen.map((n) => {
+    const chainId = chainIdFor(n.network);
+    return { network: n.network, chainId, address: servedAddress(chainId, n.address), verified: n.verified === 1 };
+  }).filter((n) => {
+    // The same address under two names for one swap chain ("Ethereum" and "ERC-20") is shown once.
+    const k = `${n.chainId ?? n.network.toLowerCase()}|${n.address.toLowerCase()}`;
     return seen.has(k) ? false : (seen.add(k), true);
-  }).map((n) => ({ network: n.network, address: n.address, verified: n.verified === 1 }));
+  });
 }
 
 /** The standard ruling record, version 1: the only shape that leaves the engine. No codes, checks, trust rating or market data. */
@@ -163,12 +168,24 @@ api.get("/assets/:id/on/:date", async (c) => {
   return c.json({ poweredBy: POWERED_BY, on: date, ruling });
 });
 
-/** Finds a token by CoinGecko id, CoinMarketCap id, ticker, or network and contract address. */
+/** Finds a token by CoinGecko id, CoinMarketCap id, ticker, network and contract address, or chainId and contract address. */
 api.get("/lookup", async (c) => {
   const db = c.env.DB;
   const q = (k: string) => c.req.query(k)?.trim() || undefined;
-  const [coingeckoId, cmcId, ticker, network, address] = ["coingeckoId", "cmcId", "ticker", "network", "address"].map(q);
+  const [coingeckoId, cmcId, ticker, network, address, chainIdText] = ["coingeckoId", "cmcId", "ticker", "network", "address", "chainId"].map(q);
   let ids: string[];
+  if (chainIdText) {
+    const chainId = Number(chainIdText);
+    if (!/^\d+$/.test(chainIdText) || !isSwapChainId(chainId))
+      return c.json({ error: `chainId must be one of ${SWAP_CHAINS.map((x) => x.chainId).join(", ")}`, poweredBy: POWERED_BY }, 400);
+    if (!address || network) return c.json({ error: "Give chainId with address (and no network)", poweredBy: POWERED_BY }, 400);
+    // One query by address; the network names that mean this chain are matched here, not in the database.
+    ids = [...new Set((await db.prepare("SELECT DISTINCT asset_id AS id, network FROM network_addresses WHERE LOWER(address) = LOWER(?)")
+      .bind(address).all<{ id: string; network: string }>()).results.filter((r) => chainIdFor(r.network) === chainId).map((r) => r.id))];
+    const rulings = (await currentRulings(db, { preliminary: c.get("preliminary"), assetIds: ids }))
+      .filter((r) => r.networks.some((n) => n.chainId === chainId && n.address.toLowerCase() === address.toLowerCase()));
+    return c.json({ poweredBy: POWERED_BY, count: rulings.length, rulings });
+  }
   if (network || address) {
     if (!network || !address) return c.json({ error: "Give both network and address", poweredBy: POWERED_BY }, 400);
     ids = (await db.prepare("SELECT DISTINCT asset_id AS id FROM network_addresses WHERE LOWER(network) = LOWER(?) AND LOWER(address) = LOWER(?)")
@@ -177,7 +194,7 @@ api.get("/lookup", async (c) => {
     const [col, val] = coingeckoId ? ["coingecko_id", coingeckoId] : cmcId ? ["cmc_id", cmcId] : ["ticker", ticker!];
     ids = (await db.prepare(`SELECT id FROM assets WHERE LOWER(${col}) = LOWER(?) ORDER BY id`).bind(val).all<{ id: string }>()).results.map((r) => r.id);
   } else {
-    return c.json({ error: "Give one of coingeckoId, cmcId, ticker, or network and address", poweredBy: POWERED_BY }, 400);
+    return c.json({ error: "Give one of coingeckoId, cmcId, ticker, network and address, or chainId and address", poweredBy: POWERED_BY }, 400);
   }
   let rulings = await currentRulings(db, { preliminary: c.get("preliminary"), assetIds: ids });
   // By address: only tokens whose shown record carries that address (not one from a waiting or returned draft).

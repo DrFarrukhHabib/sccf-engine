@@ -6,6 +6,7 @@ import type { Catalog } from "../catalog/load";
 import { CODE_BY_ID, CODES, outcomeStatus, SECTIONS, STANDING } from "../rulebook";
 import { Layout, Section, Status } from "./layout";
 import { ANALYST_SCHEDULE_TEXT, dubaiTime, nextAnalystRun } from "../schedule";
+import { chainIdFor, SWAP_CHAINS } from "../chains";
 
 /** A link target only if it is a plain web address; anything else (a script link) is never made clickable. */
 const safeUrl = (u: unknown): string | null => (typeof u === "string" && /^https?:\/\/[^\s"'<>]+$/i.test(u.trim()) ? u.trim() : null);
@@ -351,7 +352,7 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
             <tr><td>How to use it</td><td>{publicText.how ?? <span class="flag">Missing</span>}</td></tr>
             <tr><td>Things to know</td><td>{publicText.know ?? <span class="muted">None</span>}</td></tr>
             <tr id="networks"><td>Chains and addresses</td><td>{networks.length
-              ? networks.map((n) => <div><b>{n.network}</b> <code>{n.address}</code></div>)
+              ? networks.map((n) => { const id = chainIdFor(n.network); return <div><b>{n.network}</b>{id !== null && <span class="muted"> (chainId {id})</span>} <code>{n.address}</code></div>; })
               : <span class="muted">None given with this draft</span>}
               <br /><span class="muted">Not yet checked on-chain.</span></td></tr>
           </tbody>
@@ -614,6 +615,7 @@ export const LibraryPage = ({ rows }: { rows: Row[] }) => {
           { label: "Check the company", n: count("Check the company"), color: "var(--check)" },
         ]} />
       </Section>
+      <p class="muted"><a href="/desk/networks">Network names and swap chains</a></p>
       <Section cls="s-lib" title="All approved tokens" count={rows.length}>
         {rows.length === 0 ? <p class="empty">Nothing here.</p> : (<>
           <div class="libbar">
@@ -635,6 +637,40 @@ export const LibraryPage = ({ rows }: { rows: Row[] }) => {
           </table>
           <div id="lib-pager" class="pager"></div>
         </>)}
+      </Section>
+    </Layout>
+  );
+};
+
+/** Every network name stored with contract addresses, and the swap chain (chainId) it maps to, if any. */
+export const NetworksPage = ({ rows }: { rows: Row[] }) => {
+  const mapped = rows.filter((r) => r.chainId !== null);
+  const other = rows.filter((r) => r.chainId === null);
+  const chainName = (id: number) => SWAP_CHAINS.find((c) => c.chainId === id)?.name ?? String(id);
+  const Table = ({ list, withChain }: { list: Row[]; withChain: boolean }) => (
+    <table class="sortable">
+      <thead><tr><th data-sortable>Name as stored</th>{withChain && <th data-sortable>Swap chain</th>}<th data-sortable>Addresses</th><th data-sortable>Tokens</th></tr></thead>
+      <tbody>
+        {list.map((r) => (
+          <tr>
+            <td>{r.network}</td>
+            {withChain && <td>{chainName(r.chainId)} ({r.chainId})</td>}
+            <td>{r.entries}</td><td>{r.tokens}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+  return (
+    <Layout title="Network names" active="/desk/library">
+      <a class="back" href="/desk/library">← Approved</a>
+      <Section cls="s-lib" title="Names that map to a swap chain" count={mapped.length}
+        hint="These names are read as one of the six swap chains, and their addresses carry that chainId in the API.">
+        {mapped.length === 0 ? <p class="empty">Nothing here.</p> : <Table list={mapped} withChain />}
+      </Section>
+      <Section cls="s-ret" title="Other networks" count={other.length}
+        hint="Shown for display only, with no chainId. If a name here means one of the six swap chains, tell Claude so it can be added to the list of names.">
+        {other.length === 0 ? <p class="empty">Nothing here.</p> : <Table list={other} withChain={false} />}
       </Section>
     </Layout>
   );
