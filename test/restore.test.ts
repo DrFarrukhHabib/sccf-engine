@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { exportAll, type Dump } from "../src/jobs/daily";
 import {
+  keepNewestRankings,
   compareRestore, dumpToSql, dumpToStatements, engineTables, estimateWrites, formatReport, literal, references, tableOrder, type SchemaRow,
 } from "../src/restore/plan";
 
@@ -124,5 +125,36 @@ describe("restore test: backup to SQL", () => {
       { type: "table", name: "b", tbl_name: "b", sql: "" },
     ];
     expect(estimateWrites(dump, schema)).toEqual({ rows: 3, writes: 5 });
+  });
+
+  it("keeps only the newest night of market rankings, and reports the rest as left out by design", () => {
+    const night = (at: string, n: number) => Array.from({ length: n }, (_, i) => ({ taken_at: at, cmc_id: String(i), symbol: `S${i}`, name: `N${i}`, rank: i + 1 }));
+    const dump: Dump = { version: "1", exportedAt: "x", tables: {
+      assets: [{ id: "SCCF-0001" }],
+      market_snapshots: [...night("2026-12-16T03:17:00Z", 4), ...night("2026-12-17T03:18:00Z", 3), ...night("2026-12-15T03:17:00Z", 4)],
+    } };
+    const { dump: kept, rankings } = keepNewestRankings(dump);
+    expect(rankings).toEqual({ inBackup: 11, nights: 3, kept: 3, keptNight: "2026-12-17T03:18:00Z" });
+    expect(kept.tables.market_snapshots.every((r) => r.taken_at === "2026-12-17T03:18:00Z")).toBe(true);
+    expect(kept.tables.assets).toBe(dump.tables.assets);
+    expect(dump.tables.market_snapshots.length).toBe(11); // the original is not changed
+
+    const report = compareRestore(kept, ["assets", "market_snapshots"], { assets: [{ id: "SCCF-0001" }], market_snapshots: kept.tables.market_snapshots },
+      { market_snapshots: rankings.inBackup - rankings.kept });
+    expect(report.ok).toBe(true);
+    expect(report.tables.find((t) => t.table === "market_snapshots")).toMatchObject({ inBackup: 3, leftOut: 8, restored: 3 });
+    const text = formatReport(report, "Restore test");
+    expect(text).toContain("| market_snapshots | 11 | 8 | 3 | 0 | 0 | yes |");
+    expect(text).toContain("12 rows in the backup, of which 8 left out by design");
+
+    // A lost row of the newest night still fails.
+    const lost = compareRestore(kept, ["assets", "market_snapshots"], { assets: [{ id: "SCCF-0001" }], market_snapshots: kept.tables.market_snapshots.slice(1) },
+      { market_snapshots: 8 });
+    expect(lost.ok).toBe(false);
+  });
+
+  it("leaves a backup without rankings unchanged", () => {
+    const dump: Dump = { version: "1", exportedAt: "x", tables: { assets: [] } };
+    expect(keepNewestRankings(dump)).toEqual({ dump, rankings: { inBackup: 0, nights: 0, kept: 0, keptNight: null } });
   });
 });

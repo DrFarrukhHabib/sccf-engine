@@ -168,8 +168,33 @@ export function rowKey(row: Record<string, unknown>, columns = Object.keys(row))
   return JSON.stringify([...columns].sort().map((c) => [c, row[c] ?? null]));
 }
 
+/** The nightly market rankings: kept in the backup, but only the newest night is restored (see keepNewestRankings). */
+export const RANKINGS_TABLE = "market_snapshots";
+
+export interface RankingsTrim { inBackup: number; nights: number; kept: number; keptNight: string | null }
+
+/**
+ * The backup with only the newest night of market rankings, to save database writes on the free plan
+ * (the Scholar's decision, 17 December 2026). The rankings are 14 nights of 500 rows that the engine fetches again
+ * every night; the Top 500 lists live in wave_items and are restored in full. After a restore the ranking check needs
+ * only the newest night; the fast track (top 100 for 7 nights) resumes once 7 new nights have built up.
+ */
+export function keepNewestRankings(dump: Dump): { dump: Dump; rankings: RankingsTrim } {
+  const rows = dump.tables[RANKINGS_TABLE];
+  if (!rows) return { dump, rankings: { inBackup: 0, nights: 0, kept: 0, keptNight: null } };
+  const nights = [...new Set(rows.map((r) => String(r.taken_at)))].sort();
+  const keptNight = nights.at(-1) ?? null;
+  const kept = rows.filter((r) => String(r.taken_at) === keptNight);
+  return {
+    dump: { ...dump, tables: { ...dump.tables, [RANKINGS_TABLE]: kept } },
+    rankings: { inBackup: rows.length, nights: nights.length, kept: kept.length, keptNight },
+  };
+}
+
 export interface TableCheck {
   table: string; inBackup: number; restored: number;
+  /** Rows in the backup deliberately not restored (older nights of rankings). Not a failure. */
+  leftOut: number;
   /** Rows in the backup with no identical restored row, and the reverse. */
   missing: number; extra: number;
   /** Columns the restored table has but the backup's rows lack (a migration newer than the backup). Not a failure. */
@@ -186,7 +211,8 @@ export interface RestoreReport {
 }
 
 /** Compares every row of the restored database with the backup. `restored` holds the rows read back, by table. */
-export function compareRestore(dump: Dump, schemaTables: string[], restored: Record<string, Record<string, unknown>[]>): RestoreReport {
+export function compareRestore(dump: Dump, schemaTables: string[], restored: Record<string, Record<string, unknown>[]>,
+  leftOut: Record<string, number> = {}): RestoreReport {
   const notInBackup = schemaTables.filter((t) => !(t in dump.tables));
   const notInSchema = Object.keys(dump.tables).filter((t) => !schemaTables.includes(t));
   const tables: TableCheck[] = [];
@@ -204,7 +230,7 @@ export function compareRestore(dump: Dump, schemaTables: string[], restored: Rec
       if (n > 0) counts.set(k, n - 1); else extra++;
     }
     const missing = [...counts.values()].reduce((a, b) => a + b, 0);
-    tables.push({ table: t, inBackup: want.length, restored: got.length, missing, extra, newColumns });
+    tables.push({ table: t, inBackup: want.length, restored: got.length, leftOut: leftOut[t] ?? 0, missing, extra, newColumns });
   }
   const ok = !notInBackup.length && !notInSchema.length && tables.every((c) => c.inBackup === c.restored && !c.missing && !c.extra);
   return { ok, notInBackup, notInSchema, tables };
@@ -215,15 +241,16 @@ export function formatReport(r: RestoreReport, heading: string): string {
   const out = [`## ${heading}`, "", r.ok ? "**Result: PASSED.** Every table and every row matches the backup." : "**Result: FAILED.** See the differences below.", ""];
   if (r.notInBackup.length) out.push(`Tables missing from the backup: ${r.notInBackup.join(", ")}`, "");
   if (r.notInSchema.length) out.push(`Tables in the backup but not in the database: ${r.notInSchema.join(", ")}`, "");
-  out.push("| Table | Rows in backup | Rows restored | Missing | Extra | Match |", "| --- | ---: | ---: | ---: | ---: | --- |");
+  out.push("| Table | Rows in backup | Left out by design | Rows restored | Missing | Extra | Match |", "| --- | ---: | ---: | ---: | ---: | ---: | --- |");
   for (const c of r.tables) {
     const match = c.inBackup === c.restored && !c.missing && !c.extra;
-    out.push(`| ${c.table} | ${c.inBackup} | ${c.restored} | ${c.missing} | ${c.extra} | ${match ? "yes" : "**NO**"} |`);
+    out.push(`| ${c.table} | ${c.inBackup + c.leftOut} | ${c.leftOut} | ${c.restored} | ${c.missing} | ${c.extra} | ${match ? "yes" : "**NO**"} |`);
   }
   const added = r.tables.filter((c) => c.newColumns.length);
   if (added.length) out.push("", "Columns added by migrations newer than the backup (filled with their defaults, not a failure): " +
     added.map((c) => `${c.table} (${c.newColumns.join(", ")})`).join("; "));
-  const total = r.tables.reduce((a, c) => a + c.inBackup, 0);
-  out.push("", `${r.tables.length} tables, ${total} rows in the backup.`);
+  const total = r.tables.reduce((a, c) => a + c.inBackup + c.leftOut, 0);
+  const left = r.tables.reduce((a, c) => a + c.leftOut, 0);
+  out.push("", `${r.tables.length} tables, ${total} rows in the backup` + (left ? `, of which ${left} left out by design (older nights of market rankings).` : "."));
   return out.join("\n") + "\n";
 }
