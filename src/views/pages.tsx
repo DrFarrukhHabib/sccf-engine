@@ -139,7 +139,17 @@ const WavePanel = ({ progress, fastLane, asked }: { progress: WaveProgress | nul
         <div class="row2"><input name="name" placeholder="Name, e.g. World Liberty USD" required /><input name="ticker" placeholder="Ticker" required /></div>
         <input name="note" placeholder="Note (optional)" style="margin-top:8px" />
         <p style="margin:10px 0 0"><button>Add to the queue</button></p>
-        {asked.length > 0 && <p class="muted" style="margin:10px 0 0">Waiting: {asked.map((a) => a.text).join("; ")}</p>}
+        {asked.length > 0 && (
+          <div class="muted" style="margin:10px 0 0">
+            Waiting:
+            {asked.map((a) => (
+              <div class="asked" style="margin-top:4px">
+                {a.text}{" "}
+                <button class="ghost" type="submit" formaction={`/desk/requests/${a.id}/withdraw`} formnovalidate>Withdraw</button>
+              </div>
+            ))}
+          </div>
+        )}
       </form>
       <form method="post" action="/desk/waves" class="card">
         <h3 style="margin-top:0">Fix the next list</h3>
