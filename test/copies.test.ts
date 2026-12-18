@@ -214,7 +214,7 @@ describe("native coins and the priority list", () => {
     const labels = async () => (await analystGet("/analyst/queue")).copies.priority.map((p: any) => p.copyTicker + "@" + p.originalTicker + ":" + p.chainIds.join(","));
     // Already submitted above: WETH (ETH, chain 1), USDC.e (USDC, Arbitrum), Binance-Peg ETH (ETH, BNB Chain).
     const before = await labels();
-    expect(before[0]).toBe("WBNB@BNB:56");
+    expect(before.slice(0, 2)).toEqual(["WETH@ETH:137", "WBNB@BNB:56"]); // WETH on Polygon is a separate, bridged copy
     expect(before).not.toContain("WETH@ETH:1,10,8453,42161");
     expect(before).not.toContain("ETH@ETH:56");
     expect(before).toContain("ETH@ETH:10,8453,42161");

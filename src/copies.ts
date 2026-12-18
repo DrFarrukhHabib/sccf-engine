@@ -20,6 +20,7 @@ export const NATIVE_ADDRESS = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
  */
 export const PRIORITY_COPIES = [
   { label: "WETH (wrapped ether)", originalTicker: "ETH", copyTicker: "WETH", kind: "wrapped_native", chainIds: [1, 10, 8453, 42161] },
+  { label: "WETH on Polygon (ether bridged through the Polygon PoS bridge)", originalTicker: "ETH", copyTicker: "WETH", kind: "bridged", chainIds: [137] },
   { label: "WBNB (wrapped BNB)", originalTicker: "BNB", copyTicker: "WBNB", kind: "wrapped_native", chainIds: [56] },
   { label: "WPOL (wrapped POL)", originalTicker: "POL", copyTicker: "WPOL", kind: "wrapped_native", chainIds: [137] },
   { label: "Native ETH on Arbitrum, Optimism and Base (bridged through each rollup's bridge)", originalTicker: "ETH", copyTicker: "ETH", kind: "native", chainIds: [10, 8453, 42161] },
@@ -39,8 +40,12 @@ export type CopyKind = (typeof COPY_KINDS)[number];
 export type HeldBy = (typeof HELD_BY)[number];
 type Tri = (typeof TRI)[number];
 
-/** Routing tokens surveyed first, so the protocol's usual routes are covered early. */
-export const PRIORITY_TICKERS = ["ETH", "BNB", "POL", "USDC", "USDT", "DAI", "BTC"];
+/**
+ * Assets surveyed first: routing tokens, then those with an address in the protocol's whitelist that the Screener does
+ * not list and that may be a bridged copy (from whitelist v2.1.0, 18 December 2026).
+ */
+export const PRIORITY_TICKERS = ["ETH", "BNB", "POL", "USDC", "USDT", "DAI", "BTC",
+  "ATOM", "CRV", "APE", "WBTC", "FRAX", "TON", "ICP", "JITOSOL", "XCN", "COW", "CC", "ACU", "ESP"];
 /** Assets offered for a copy survey per AI Analyst run. */
 export const SURVEY_BATCH = 10;
 

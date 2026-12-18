@@ -68,6 +68,7 @@ Every endpoint returns rulings in this one shape, the same for every client. Sho
 | `inheritsFrom` | Present on a wrapped or bridged token that has its own record but follows its original's current ruling (for example WBTC follows Bitcoin): the original's `assetId`. Without an added feature it shows the original's status; with one, the stricter of its own and the original's. When its own approved text no longer fits, the original's texts are shown, except `whatItIs`, which stays the copy's own. If the original has no published ruling, such a copy has none either (`404`, "Not yet rated"). |
 | `copies` | Bridged and wrapped copies of this asset that a Shariah Scholar has decided on (see below). Empty when none. |
 | `company` | Only for `Check the company` (tokenized shares): `{name, stockTicker, exchange}` of the company behind the token, so the user can check it on a Shariah stock-screening service. `null` otherwise (and on older records until they are completed). |
+| `metal` | `gold` or `silver` for a token backed by that metal, or a wrapped copy of one; `null` otherwise (and on older records until they are completed). Two tokens of the same metal are exchanged only in equal weight: see "If your app swaps or routes tokens". |
 | `class` | The SCCF category that ruled it (e.g. `FIAT` stablecoin, `NATIVE` chain coin, `EXCH` exchange or governance token, `UTIL` utility, `MEME`). |
 | `status` | One of `Halal`, `Doubtful`, `Haram`, `Haram: not an asset`, `Check the company` (tokenized shares: screen the company). |
 | `usageLine` | One-line instruction for the user. Show it with the status. |
@@ -164,7 +165,7 @@ GET /v1/changes?since=2026-12-01T00:00:00Z
     ]
   }
 ```
-- `change` is `approved`, `withdrawn`, `copies` (the record carries the new `copies` list), `inherited` (a token with `inheritsFrom` changed because its original's ruling changed, or because the Scholar confirmed its original) or `details` (the token's `name`, `ticker`, `coingeckoId` or `cmcId` was corrected, for example after a rename or a contract migration; the record carries the new values). Always match tokens by `assetId`.
+- `change` is `approved`, `withdrawn`, `copies` (the record carries the new `copies` list), `inherited` (a token with `inheritsFrom` changed because its original's ruling changed, or because the Scholar confirmed its original) or `details` (the token's `name`, `ticker`, `coingeckoId` or CoinMarketCap id was corrected, for example after a rename or a contract migration; the record carries the new values, except the CoinMarketCap id, which is not served). Always match tokens by `assetId`.
 - `ruling` is the record now in force: after a withdrawal it is the earlier approved ruling, or `null` if the token now has none (show "Not yet rated").
 - Keep `until` and send it as `since` next time. `until` stops a minute in the past, so a change made in the last minute arrives with the next sync. A change may occasionally arrive twice (replacing the record again is harmless); none is ever skipped.
 
@@ -186,6 +187,8 @@ The Screener gives Shariah rulings; it does not verify contract addresses. A swa
 1. its contract is on your own verified list, on that `chainId`;
 2. that entry links to an `assetId` directly (the asset's own deployment or a chain's native coin), or through a copy listed in that asset's `copies` with `inherits: true` (a copy with `inherits: false` is a different token: link it to its own `assetId`, if it has one);
 3. that asset's current `status` is `Halal`.
+
+**Gold and silver.** Never swap two tokens of the same `metal` directly for each other, as a whole swap or as one step of a route: a market price cannot guarantee equal weight. Selling gold for another asset and buying gold with that asset are two exchanges, and are allowed, also within one route. While a record of class `GOLD` has `metal: null`, treat it as the same metal as every other `GOLD` record.
 
 `Doubtful`, `Haram`, `Haram: not an asset` and `Check the company` are never swappable. The Screener's `networks` and `referenceAddresses` are a cross-check for your list: flag any entry whose address differs from them.
 
