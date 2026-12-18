@@ -439,9 +439,16 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
         <summary>Correct these details</summary>
         <form method="post" action={`/desk/assets/${r.asset_id}/details`} style="margin-top:8px">
           <input type="hidden" name="rulingId" value={r.id} />
-          <div class="row2"><input name="name" value={r.name} placeholder="Name" required /><input name="ticker" value={r.ticker} placeholder="Ticker" required /></div>
-          <div class="row2" style="margin-top:8px"><input name="coingeckoId" value={r.coingecko_id ?? ""} placeholder="CoinGecko id (empty if none)" /><input name="cmcId" value={r.cmc_id ?? ""} placeholder="CoinMarketCap id (empty if none)" /></div>
-          <input name="note" required placeholder="What was wrong, and where the right value comes from" style="margin-top:8px" />
+          <p class="muted" style="margin:0 0 8px">Each box shows the current value. Change only what is wrong.</p>
+          <div class="row2">
+            <label class="field">Name<input name="name" value={r.name} required /></label>
+            <label class="field">Ticker<input name="ticker" value={r.ticker} required /></label>
+          </div>
+          <div class="row2" style="margin-top:8px">
+            <label class="field">CoinGecko id <span class="muted">(the "API id" on the token's CoinGecko page, e.g. telcoin-2; empty if none)</span><input name="coingeckoId" value={r.coingecko_id ?? ""} /></label>
+            <label class="field">CoinMarketCap id <span class="muted">(a number; empty if none)</span><input name="cmcId" value={r.cmc_id ?? ""} /></label>
+          </div>
+          <label class="field" style="margin-top:8px">Note <span class="muted">(required: what was wrong, and where the right value comes from)</span><input name="note" required /></label>
           <p style="margin:8px 0 0"><button>Save the correction</button></p>
         </form>
       </details>
