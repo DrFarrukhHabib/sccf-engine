@@ -823,6 +823,8 @@ describe("Token details on the ruling page", () => {
     const html = await (await desk("/desk/rulings/DTC-r")).text();
     expect(html).toContain("Token details");
     expect(html).toContain("detail-old");
+    // Each box is named, since its current value hides any placeholder.
+    for (const label of ["Name<input", "Ticker<input", "CoinGecko id <span", "CoinMarketCap id <span", "Note <span"]) expect(html).toContain(label);
     expect((await desk("/desk/assets/SCCF-0882/details", form({ name: "Detail Coin", ticker: "DTC", coingeckoId: "detail-new", cmcId: "" }))).status).toBe(422);
     const res = await desk("/desk/assets/SCCF-0882/details", form({ rulingId: "DTC-r", name: "Detail Coin", ticker: "DTC", coingeckoId: "detail-new", cmcId: "", note: "Contract migrated" }));
     expect(res.status).toBe(303);

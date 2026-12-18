@@ -194,7 +194,8 @@ input[type=checkbox]{width:auto}
 .legend{display:flex;gap:22px;flex-wrap:wrap;font-size:11pt;color:var(--soft)}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
 .forms{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-top:6px}
-.row2{display:flex;gap:8px}.row2 input[name=ticker],.row2 input[name=size]{max-width:140px}
+.row2{display:flex;gap:8px}
+.field{display:block;flex:1;font-size:13px;font-weight:600}.field .muted{font-weight:400}.field input{display:block;width:100%;margin-top:4px;font-weight:400}.row2 input[name=ticker],.row2 input[name=size]{max-width:140px}
 .note{background:var(--q-bg);padding:12px 16px;border-radius:10px;border:1px solid var(--doubt-line)}
 .key{font-family:"IBM Plex Mono",monospace;font-size:12pt;background:var(--card-2);padding:8px;word-break:break-all}
 .empty{color:var(--muted);font-style:italic;margin:4px 0}
