@@ -8,6 +8,7 @@ import { Layout, Section, Status } from "./layout";
 import { ANALYST_SCHEDULE_TEXT, dubaiTime, nextAnalystRun } from "../schedule";
 import { chainIdFor, SWAP_CHAINS } from "../chains";
 import { suggestion, type CheckFacts } from "../copies";
+import { DETAIL_FIELDS } from "../details";
 
 /** A link target only if it is a plain web address; anything else (a script link) is never made clickable. */
 const safeUrl = (u: unknown): string | null => (typeof u === "string" && /^https?:\/\/[^\s"'<>]+$/i.test(u.trim()) ? u.trim() : null);
@@ -325,9 +326,9 @@ const Briefing = ({ json }: { json: string | null }) => {
 
 const ANSWER_LABEL: Record<string, string> = { yes: "Yes", no: "No", not_found: "Not found" };
 
-export const RulingPage = ({ r, checks, changes, previous, previousPublished = false, isOpen, questions, decidingText, publicText = null, networks = [], published = false }: {
+export const RulingPage = ({ r, checks, changes, previous, previousPublished = false, isOpen, questions, decidingText, publicText = null, networks = [], published = false, detailChanges = [] }: {
   r: Row; checks: Row[]; changes: Change[] | null; previous: Row | null; previousPublished?: boolean; isOpen: boolean; questions: Row[]; decidingText: string | null;
-  publicText?: Row | null; networks?: Row[]; published?: boolean;
+  publicText?: Row | null; networks?: Row[]; published?: boolean; detailChanges?: Row[];
 }) => (
   <Layout title={`${r.name} (${r.ticker})`} active="/desk/queue">
     <a class="back" href="/desk/queue">← Back to To do</a>
@@ -423,6 +424,37 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
         )}
       </Section>
     )}
+
+    <Section cls="s-lib" title="Token details" hint="How clients match this token. Correct them here when a rename or contract change leaves one out of date; every change is kept with its note and clients are told.">
+      <table class="kv" id="details">
+        <tbody>
+          <tr><td>SCCF id</td><td><code>{r.asset_id}</code></td></tr>
+          <tr><td>Name</td><td>{r.name}</td></tr>
+          <tr><td>Ticker</td><td>{r.ticker}</td></tr>
+          <tr><td>CoinGecko id</td><td>{r.coingecko_id ? <code>{r.coingecko_id}</code> : <span class="muted">None</span>}</td></tr>
+          <tr><td>CoinMarketCap id</td><td>{r.cmc_id ? <code>{r.cmc_id}</code> : <span class="muted">None</span>}</td></tr>
+        </tbody>
+      </table>
+      <details style="margin-top:10px">
+        <summary>Correct these details</summary>
+        <form method="post" action={`/desk/assets/${r.asset_id}/details`} style="margin-top:8px">
+          <input type="hidden" name="rulingId" value={r.id} />
+          <div class="row2"><input name="name" value={r.name} placeholder="Name" required /><input name="ticker" value={r.ticker} placeholder="Ticker" required /></div>
+          <div class="row2" style="margin-top:8px"><input name="coingeckoId" value={r.coingecko_id ?? ""} placeholder="CoinGecko id (empty if none)" /><input name="cmcId" value={r.cmc_id ?? ""} placeholder="CoinMarketCap id (empty if none)" /></div>
+          <input name="note" required placeholder="What was wrong, and where the right value comes from" style="margin-top:8px" />
+          <p style="margin:8px 0 0"><button>Save the correction</button></p>
+        </form>
+      </details>
+      {detailChanges.length > 0 && (
+        <table style="margin-top:10px">
+          <thead><tr><th>Date</th><th>Changed</th><th>From</th><th>To</th><th>Note</th></tr></thead>
+          <tbody>{detailChanges.map((d) => (
+            <tr><td>{String(d.at).slice(0, 10)}</td><td>{DETAIL_FIELDS[d.field as keyof typeof DETAIL_FIELDS] ?? d.field}</td>
+              <td>{d.old_value ?? "—"}</td><td>{d.new_value ?? "—"}</td><td>{d.note}</td></tr>
+          ))}</tbody>
+        </table>
+      )}
+    </Section>
 
     <Section cls="s-lib" title="The AI Analyst's answers" count={checks.length}>
       <table>

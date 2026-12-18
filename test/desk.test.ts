@@ -815,3 +815,20 @@ describe("Withdrawing a token request", () => {
     expect((await desk("/desk/requests/RQ-W1/withdraw", form({}))).status).toBe(422);
   });
 });
+
+describe("Token details on the ruling page", () => {
+  it("shows the token's details and saves a correction with its note", async () => {
+    await db.prepare("INSERT INTO assets (id, name, ticker, class, coingecko_id) VALUES ('SCCF-0882', 'Detail Coin', 'DTC', 'UTIL', 'detail-old')").run();
+    await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES ('DTC-r', 'SCCF-0882', '1.0', 'Halal', 'H1', '2026-12-01T00:00:00Z')").run();
+    const html = await (await desk("/desk/rulings/DTC-r")).text();
+    expect(html).toContain("Token details");
+    expect(html).toContain("detail-old");
+    expect((await desk("/desk/assets/SCCF-0882/details", form({ name: "Detail Coin", ticker: "DTC", coingeckoId: "detail-new", cmcId: "" }))).status).toBe(422);
+    const res = await desk("/desk/assets/SCCF-0882/details", form({ rulingId: "DTC-r", name: "Detail Coin", ticker: "DTC", coingeckoId: "detail-new", cmcId: "", note: "Contract migrated" }));
+    expect(res.status).toBe(303);
+    expect(res.headers.get("Location")).toBe("/desk/rulings/DTC-r#details");
+    const after = await (await desk("/desk/rulings/DTC-r")).text();
+    expect(after).toContain("detail-new");
+    expect(after).toContain("Contract migrated");
+  });
+});
