@@ -164,7 +164,7 @@ GET /v1/changes?since=2026-12-01T00:00:00Z
     ]
   }
 ```
-- `change` is `approved`, `withdrawn`, `copies` (the record carries the new `copies` list) or `inherited` (a token with `inheritsFrom` changed because its original's ruling changed).
+- `change` is `approved`, `withdrawn`, `copies` (the record carries the new `copies` list), `inherited` (a token with `inheritsFrom` changed because its original's ruling changed) or `details` (the token's `name`, `ticker`, `coingeckoId` or `cmcId` was corrected, for example after a rename or a contract migration; the record carries the new values). Always match tokens by `assetId`.
 - `ruling` is the record now in force: after a withdrawal it is the earlier approved ruling, or `null` if the token now has none (show "Not yet rated").
 - Keep `until` and send it as `since` next time. `until` stops a minute in the past, so a change made in the last minute arrives with the next sync. A change may occasionally arrive twice (replacing the record again is harmless); none is ever skipped.
 

@@ -262,7 +262,8 @@ api.get("/lookup", async (c) => {
  */
 export const BOOKMARK_LAG_MS = 60_000;
 /** `copies`: the token's list of approved copies changed (the record carries the new list). */
-type Change = "approved" | "withdrawn" | "copies" | "inherited";
+/** `details`: the token's name, ticker, CoinGecko id or CoinMarketCap id was corrected (the record carries the new values). */
+type Change = "approved" | "withdrawn" | "copies" | "inherited" | "details";
 const bookmarkNow = () => new Date(Date.now() - BOOKMARK_LAG_MS).toISOString();
 
 /**
@@ -287,6 +288,8 @@ api.get("/changes", async (c) => {
      UNION ALL
      SELECT c.original_asset_id, d.at, 'copies' AS change FROM copy_decisions d JOIN copies c ON c.id = d.copy_id
        WHERE d.decision IN ('inherits','own_ruling') AND d.at > ?1 AND d.at <= ?2
+     UNION ALL
+     SELECT x.asset_id, x.at, 'details' AS change FROM asset_detail_changes x WHERE x.at > ?1 AND x.at <= ?2
      ORDER BY 2`,
   ).bind(since, until).all<{ asset_id: string; at: string; change: Change }>();
   const latest = new Map<string, { at: string; change: Change }>();

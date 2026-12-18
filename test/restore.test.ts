@@ -53,7 +53,7 @@ describe("restore test: backup to SQL", () => {
       { column: "supersedes", table: "rulings", target: "id" },
     ]));
     const all = (await schemaOf(target)).filter((r) => r.type === "table" && r.sql).flatMap((r) => references(r.sql!));
-    expect(all.length).toBe(28); // every REFERENCES in migrations/*.sql (16, plus 6 for copies in 0014, 5 for wrap links in 0015, 1 in 0016)
+    expect(all.length).toBe(29); // every REFERENCES in migrations/*.sql (16, plus 6 for copies in 0014, 5 for wrap links in 0015, 1 in 0016, 1 in 0018)
   });
 
   it("orders tables after the tables they point at", async () => {

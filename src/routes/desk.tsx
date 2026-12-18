@@ -14,6 +14,7 @@ import { loadCatalog } from "../catalog/load";
 import { chainIdFor } from "../chains";
 import { approveSuggested, decidedChecks, decideCopy, waitingChecks, type Decision } from "../copies";
 import { decideLink, pendingLinks } from "../wraplinks";
+import { correctDetails, detailHistory } from "../details";
 
 export interface DeskOptions {
   config?: (env: Bindings) => AccessConfig;
@@ -106,7 +107,7 @@ export function createDesk(opts: DeskOptions = {}) {
   });
 
   const load = async (db: D1Database, id: string) =>
-    db.prepare(`SELECT r.*, a.name, a.ticker, a.class AS asset_class, a.old_status, a.old_code, a.earlier_status, ${PENDING_COLS}
+    db.prepare(`SELECT r.*, a.name, a.ticker, a.coingecko_id, a.cmc_id, a.class AS asset_class, a.old_status, a.old_code, a.earlier_status, ${PENDING_COLS}
       FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE r.id = ?`).bind(id).first<Record<string, any>>();
   const checksOf = async (db: D1Database, id: string) =>
     (await db.prepare(
@@ -155,7 +156,8 @@ export function createDesk(opts: DeskOptions = {}) {
     const publicText = await db.prepare(`SELECT p.what, p.why, p.how, p.know, p.usage_line, rc.name AS company_name, rc.stock_ticker AS company_ticker, rc.exchange AS company_exchange
       FROM public_fields p LEFT JOIN ruling_company rc ON rc.ruling_id = p.ruling_id WHERE p.ruling_id = ?`).bind(r.id).first<Record<string, string | null>>();
     return c.html(<RulingPage r={r} checks={checks} changes={changes} previous={previous} previousPublished={basePublished} isOpen={open}
-      questions={questions} decidingText={deciding?.question ?? null} publicText={publicText} networks={networks} published={await isPublic(db, r.id)} />);
+      questions={questions} decidingText={deciding?.question ?? null} publicText={publicText} networks={networks} published={await isPublic(db, r.id)}
+      detailChanges={await detailHistory(db, r.asset_id)} />);
   });
 
   desk.get("/rulings/:id/card", async (c) => {
@@ -196,6 +198,19 @@ export function createDesk(opts: DeskOptions = {}) {
       .bind(id).run();
     if (!r.meta.changes) throw new Refused("This request has already been handled or withdrawn");
   }));
+
+  // Corrects a token's name, ticker, CoinGecko id or CoinMarketCap id, with a note; returns to the ruling page.
+  desk.post("/assets/:id/details", async (c) => {
+    const f = await c.req.parseBody() as Record<string, string>;
+    try {
+      await correctDetails(c.env.DB, c.req.param("id"), { name: f.name, ticker: f.ticker, coingeckoId: f.coingeckoId, cmcId: f.cmcId, note: f.note }, c.get("scholar"));
+    } catch (e) {
+      if (e instanceof Refused) return c.text(e.message, 422);
+      throw e;
+    }
+    const back = /^[\w-]+$/.test(f.rulingId ?? "") ? `/desk/rulings/${f.rulingId}#details` : "/desk/library";
+    return c.redirect(back, 303);
+  });
 
   desk.post("/waves", act(async (db, _id, f) => {
     const size = Number(f.size);
