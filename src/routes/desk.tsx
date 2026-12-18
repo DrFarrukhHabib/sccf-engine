@@ -190,6 +190,13 @@ export function createDesk(opts: DeskOptions = {}) {
       .bind(crypto.randomUUID(), `${name} (${ticker})${note ? `: ${note}` : ""}`, new Date().toISOString()).run();
   }));
 
+  // Takes back a token request the AI Analyst has not yet acted on. Kept as done, with the reason, for the record.
+  desk.post("/requests/:id/withdraw", act(async (db, id) => {
+    const r = await db.prepare("UPDATE requests SET status = 'done', result = 'Withdrawn by the Scholar' WHERE id = ? AND type = 'scholar-token' AND status = 'open'")
+      .bind(id).run();
+    if (!r.meta.changes) throw new Refused("This request has already been handled or withdrawn");
+  }));
+
   desk.post("/waves", act(async (db, _id, f) => {
     const size = Number(f.size);
     if (!Number.isInteger(size) || size < 1 || size > 5000) throw new Refused("Choose a size between 1 and 5000");

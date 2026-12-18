@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { Hono } from "hono";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDesk } from "../src/routes/desk";
+import { app as engine } from "../src/index";
 import { approve, isPublic } from "../src/review/approve";
 import { hashKey } from "../src/auth/keys";
 import catalogFixture from "./fixtures/catalog-v1.json";
@@ -797,5 +798,20 @@ describe("Copies tab: links for older wrapped tokens", () => {
     expect((await desk("/desk/wrap-links/WLP-1/decide", form({ decision: "confirmed" }))).status).toBe(303);
     expect(await db.prepare("SELECT decision, by_whom FROM wrap_link_decisions WHERE proposal_id = 'WLP-1'").first()).toEqual({ decision: "confirmed", by_whom: CFG.email });
     expect(await (await desk("/desk/copies")).text()).not.toContain("Wrapped Link (WLOR)");
+  });
+});
+
+describe("Withdrawing a token request", () => {
+  it("shows a Withdraw button for each waiting request, and takes it off the AI Analyst's list", async () => {
+    await db.prepare("INSERT INTO requests (id, type, text, at) VALUES ('RQ-W1', 'scholar-token', 'Wrapped Ether (WETH)', '2026-12-18T00:00:00Z')").run();
+    const html = await (await desk("/desk/queue")).text();
+    expect(html).toContain("Wrapped Ether (WETH)");
+    expect(html).toContain('formaction="/desk/requests/RQ-W1/withdraw"');
+    expect((await desk("/desk/requests/RQ-W1/withdraw", form({}))).status).toBe(303);
+    expect(await db.prepare("SELECT status, result FROM requests WHERE id = 'RQ-W1'").first()).toEqual({ status: "done", result: "Withdrawn by the Scholar" });
+    expect(await (await desk("/desk/queue")).text()).not.toContain("Wrapped Ether (WETH)");
+    const queue = (await (await engine.request("/analyst/queue", { headers: { Authorization: "Bearer test-analyst-key" } }, env)).json()) as any;
+    expect(queue.requests.map((r: any) => r.id)).not.toContain("RQ-W1");
+    expect((await desk("/desk/requests/RQ-W1/withdraw", form({}))).status).toBe(422);
   });
 });
