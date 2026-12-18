@@ -8,7 +8,31 @@
 import { isSwapChainId } from "./chains";
 import { Refused } from "./review/approve";
 
-export const COPY_KINDS = ["bridged", "wrapped", "wrapped_native"] as const;
+/** `native`: a chain's own coin that is another chain's asset (ETH on Arbitrum, Optimism, Base). Stored as bridged, marked native. */
+export const COPY_KINDS = ["bridged", "wrapped", "wrapped_native", "native"] as const;
+/** The protocol's address for a chain's native coin. */
+export const NATIVE_ADDRESS = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+
+/**
+ * Copies the Scholar asked to be checked first (18 December 2026), in his order: the protocol routes through them.
+ * A target is done once a copy with that ticker, of an original with that ticker, exists on one of its chains.
+ * The tickers only order the AI Analyst's list; each copy is still tied to its original by the original's SCCF id.
+ */
+export const PRIORITY_COPIES = [
+  { label: "WETH (wrapped ether)", originalTicker: "ETH", copyTicker: "WETH", kind: "wrapped_native", chainIds: [1, 10, 8453, 42161] },
+  { label: "WBNB (wrapped BNB)", originalTicker: "BNB", copyTicker: "WBNB", kind: "wrapped_native", chainIds: [56] },
+  { label: "WPOL (wrapped POL)", originalTicker: "POL", copyTicker: "WPOL", kind: "wrapped_native", chainIds: [137] },
+  { label: "Native ETH on Arbitrum, Optimism and Base (bridged through each rollup's bridge)", originalTicker: "ETH", copyTicker: "ETH", kind: "native", chainIds: [10, 8453, 42161] },
+  { label: "USDC.e (bridged USDC)", originalTicker: "USDC", copyTicker: "USDC.E", kind: "bridged", chainIds: [10, 137, 42161] },
+  { label: "USDT0", originalTicker: "USDT", copyTicker: "USDT0", kind: "bridged", chainIds: [10, 137, 42161] },
+  { label: "USDbC (USD Base Coin)", originalTicker: "USDC", copyTicker: "USDBC", kind: "bridged", chainIds: [8453] },
+  { label: "cbBTC (Coinbase wrapped BTC)", originalTicker: "BTC", copyTicker: "CBBTC", kind: "wrapped", chainIds: [1, 8453, 42161] },
+  { label: "Binance-Peg Ethereum (ETH on BNB Chain)", originalTicker: "ETH", copyTicker: "ETH", kind: "bridged", chainIds: [56] },
+  { label: "Binance-Peg USD Coin (USDC on BNB Chain)", originalTicker: "USDC", copyTicker: "USDC", kind: "bridged", chainIds: [56] },
+  { label: "Binance-Peg BSC-USD (USDT on BNB Chain)", originalTicker: "USDT", copyTicker: "USDT", kind: "bridged", chainIds: [56] },
+  { label: "Binance-Peg Dai (DAI on BNB Chain)", originalTicker: "DAI", copyTicker: "DAI", kind: "bridged", chainIds: [56] },
+  { label: "BTCB (Binance-Peg Bitcoin on BNB Chain)", originalTicker: "BTC", copyTicker: "BTCB", kind: "bridged", chainIds: [56] },
+] as const;
 export const HELD_BY = ["bridge contract", "issuer", "custodian"] as const;
 const TRI = ["yes", "no", "not_found"] as const;
 export type CopyKind = (typeof COPY_KINDS)[number];
@@ -78,6 +102,8 @@ export function validateCopy(b: CopySubmission): { error: string } | { value: Cl
     if (!HEX.test(address)) return { error: `addresses: ${address || "(empty)"} is not a contract address (0x and 40 hex characters)` };
     addresses.push({ chainId, address: address.toLowerCase() });
   }
+  if (b.kind === "native" ? addresses.some((a) => a.address !== NATIVE_ADDRESS) : addresses.some((a) => a.address === NATIVE_ADDRESS))
+    return { error: b.kind === "native" ? `addresses: a native coin's address is ${NATIVE_ADDRESS}` : `addresses: ${NATIVE_ADDRESS} is only for kind native` };
   const missing = chainIds.filter((id) => !addresses.some((a) => a.chainId === id));
   if (missing.length) return { error: `addresses: give the contract address found for chain ${missing.join(", ")}` };
   const evidence: { text: string; sourceUrl: string; accessedAt: string }[] = [];
@@ -120,13 +146,13 @@ export async function submitCopyCheck(db: D1Database, v: Clean, now = new Date()
     ).bind(copyId).first();
     if (waiting) throw new Conflict(`${copyId} already has a check waiting for the Scholar`);
   } else {
-    const dup = await db.prepare("SELECT id FROM copies WHERE original_asset_id = ? AND UPPER(ticker) = UPPER(?) AND kind = ?")
-      .bind(v.originalAssetId, v.ticker, v.kind).first<{ id: string }>();
+    const dup = await db.prepare("SELECT id FROM copies WHERE original_asset_id = ? AND UPPER(ticker) = UPPER(?) AND kind = ? AND is_native = ?")
+      .bind(v.originalAssetId, v.ticker, v.kind === "native" ? "bridged" : v.kind, v.kind === "native" ? 1 : 0).first<{ id: string }>();
     if (dup) throw new Conflict(`Already recorded as ${dup.id}: resubmit with copyId ${dup.id}`);
     const n = await db.prepare("SELECT COUNT(*) AS n FROM copies WHERE original_asset_id = ?").bind(v.originalAssetId).first<{ n: number }>();
     copyId = `${v.originalAssetId}-C${String((n?.n ?? 0) + 1).padStart(2, "0")}`;
-    stmts.push(db.prepare("INSERT INTO copies (id, original_asset_id, name, ticker, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .bind(copyId, v.originalAssetId, v.name, v.ticker, v.kind, now));
+    stmts.push(db.prepare("INSERT INTO copies (id, original_asset_id, name, ticker, kind, is_native, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(copyId, v.originalAssetId, v.name, v.ticker, v.kind === "native" ? "bridged" : v.kind, v.kind === "native" ? 1 : 0, now));
   }
   const checkId = crypto.randomUUID();
   stmts.push(db.prepare(`INSERT INTO copy_checks (id, copy_id, backing_held_by, backing_name, backing_verifiable, added_feature, chain_ids, addresses, summary, evidence, created_at)
@@ -176,7 +202,7 @@ export interface ServedCopy {
  */
 export async function servedCopies(db: D1Database, assetIds?: string[], asOf = "9999-12-31"): Promise<Map<string, ServedCopy[]>> {
   const ids = assetIds ? JSON.stringify(assetIds) : null;
-  const sql = `SELECT c.id, c.original_asset_id, c.name, c.ticker, c.kind, k.backing_held_by, k.backing_name, k.chain_ids, k.addresses,
+  const sql = `SELECT c.id, c.original_asset_id, c.name, c.ticker, CASE WHEN c.is_native = 1 THEN 'native' ELSE c.kind END AS kind, k.backing_held_by, k.backing_name, k.chain_ids, k.addresses,
       d.decision, d.own_asset_id, d.at
     FROM copies c JOIN copy_decisions d ON d.copy_id = c.id JOIN copy_checks k ON k.id = d.check_id
     WHERE d.id = (SELECT MAX(d2.id) FROM copy_decisions d2 WHERE d2.copy_id = c.id AND d2.decision IN ('inherits', 'own_ruling') AND d2.at <= ?1)
@@ -213,7 +239,14 @@ export async function copyQueue(db: D1Database, limit = SURVEY_BATCH) {
      WHERE NOT EXISTS (SELECT 1 FROM copy_surveys v WHERE v.asset_id = a.id)
      ORDER BY CASE UPPER(a.ticker) ${order} ELSE ${PRIORITY_TICKERS.length} END, a.id LIMIT ?`,
   ).bind(limit).all()).results;
-  return { returned, survey };
+  // Priority copies not yet submitted (any state), in the Scholar's order. One query for all of them.
+  const have = (await db.prepare(
+    `SELECT UPPER(o.ticker) AS original, UPPER(c.ticker) AS copy, k.chain_ids
+     FROM copies c JOIN assets o ON o.id = c.original_asset_id JOIN copy_checks k ON k.copy_id = c.id`,
+  ).all<{ original: string; copy: string; chain_ids: string }>()).results.map((r) => ({ ...r, chains: JSON.parse(r.chain_ids) as number[] }));
+  const priority = PRIORITY_COPIES.filter((t) => !have.some((h) => h.original === t.originalTicker && h.copy === t.copyTicker
+    && h.chains.some((id) => (t.chainIds as readonly number[]).includes(id))));
+  return { returned, priority, survey };
 }
 
 /** Records that the AI Analyst looked for an asset's copies on the six swap chains. */
@@ -229,7 +262,7 @@ export async function recordSurvey(db: D1Database, b: { assetId?: string; found?
 /** Checks waiting for the Scholar, with the facts and the original's name, oldest first. */
 export async function waitingChecks(db: D1Database) {
   return (await db.prepare(
-    `SELECT k.*, c.name, c.ticker, c.kind, c.original_asset_id, a.name AS original_name, a.ticker AS original_ticker
+    `SELECT k.*, c.name, c.ticker, CASE WHEN c.is_native = 1 THEN 'native' ELSE c.kind END AS kind, c.original_asset_id, a.name AS original_name, a.ticker AS original_ticker
      FROM copy_checks k JOIN copies c ON c.id = k.copy_id JOIN assets a ON a.id = c.original_asset_id
      WHERE NOT EXISTS (SELECT 1 FROM copy_decisions d WHERE d.check_id = k.id) ORDER BY k.created_at`,
   ).all<Record<string, any>>()).results;
@@ -238,7 +271,7 @@ export async function waitingChecks(db: D1Database) {
 /** Every decided check, newest first, for the desk's record. */
 export async function decidedChecks(db: D1Database) {
   return (await db.prepare(
-    `SELECT d.decision, d.note, d.own_asset_id, d.at, c.id AS copy_id, c.name, c.ticker, c.kind, c.original_asset_id, a.name AS original_name,
+    `SELECT d.decision, d.note, d.own_asset_id, d.at, c.id AS copy_id, c.name, c.ticker, CASE WHEN c.is_native = 1 THEN 'native' ELSE c.kind END AS kind, c.original_asset_id, a.name AS original_name,
        k.backing_held_by, k.backing_name, k.chain_ids
      FROM copy_decisions d JOIN copies c ON c.id = d.copy_id JOIN copy_checks k ON k.id = d.check_id JOIN assets a ON a.id = c.original_asset_id
      ORDER BY d.id DESC`,

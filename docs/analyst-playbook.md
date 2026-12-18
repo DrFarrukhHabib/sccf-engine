@@ -84,13 +84,13 @@ If the engine answers `422` because the table routes elsewhere (for example FIAT
 
 The protocol swaps only on six chains: Ethereum (chain id 1), Optimism (10), BNB Chain (56), Polygon PoS (137), Base (8453) and Arbitrum One (42161). A bridged or wrapped copy of an asset on these chains (WETH, WBNB, WPOL, USDC.e, USDT0, a Binance-Peg token, cbBTC and the like) counts as that asset only when the Scholar decides so, because it depends on who holds the backing. Your part is the facts.
 
-**When:** after the batch, the re-reviews and the backfill. First the `copies.returned` list (checks the Scholar returned, with his `note`), then up to 10 assets from `copies.survey` (approved Halal assets whose copies have not been looked for, routing tokens first).
+**When:** after the batch, the re-reviews and the backfill. First the `copies.returned` list (checks the Scholar returned, with his `note`), then **every** entry in `copies.priority` (copies the Scholar asked for first, in his order: WETH, WBNB, WPOL, native ETH on Arbitrum, Optimism and Base, USDC.e, USDT0, USDbC, cbBTC, then the Binance-Peg copies on BNB Chain; each names the original's ticker, the copy's ticker, its kind and chains), then up to 10 assets from `copies.survey` (approved Halal assets whose copies have not been looked for, routing tokens first). For a priority entry, find the original's SCCF id with `GET /assets?q=` and check it is really that asset (ticker alone is not enough); submit one check covering the listed chains where the copy exists.
 
 **For each asset in `survey`:** find its bridged or wrapped copies on the six chains, from the bridge's or chain's own docs, the issuer's docs and block explorers. Check `GET /copies?assetId=` first so you never record a copy twice. Submit one check per copy with `POST /copies`, then record the survey with `POST /copies/surveys` (`found` = number of copies submitted, 0 if none, with a `note` saying where you looked). The asset's own native deployments by the same issuer (for example Circle's USDC on Base) are not copies.
 
 **A copy check** (`POST /copies`):
 - `originalAssetId` (the asset it copies; it must have an approved ruling), `name`, `ticker` as the copy is known.
-- `kind`: `bridged` (moved by a bridge), `wrapped` (a token wrapping another, such as WBTC) or `wrapped_native` (WETH, WBNB, WPOL).
+- `kind`: `bridged` (moved by a bridge), `wrapped` (a token wrapping another, such as WBTC), `wrapped_native` (WETH, WBNB, WPOL), or `native` (a chain's own coin that is another chain's asset: ETH on Arbitrum, Optimism and Base; `backingHeldBy` is `bridge contract`, `backingName` the rollup's bridge, and the address on each chain is `0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee`).
 - `backingHeldBy`: `bridge contract`, `issuer` or `custodian`; `backingName`: which one (for example "Arbitrum canonical bridge", "Binance").
 - `backingVerifiable`: `yes` if anyone can confirm the backing (on-chain, or the issuer's published reserves), `no` if it is lost or cannot be confirmed, `not_found` if you could not tell.
 - `addedFeature`: `yes` if the copy adds yield or another feature, otherwise `no` or `not_found`.
