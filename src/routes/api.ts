@@ -278,22 +278,30 @@ api.get("/changes", async (c) => {
   // Taken before the query, and never earlier than `since`, so the window only moves forward.
   const lagged = bookmarkNow();
   const until = lagged > since ? lagged : since;
-  const { results } = await db.prepare(
+  // Two queries, because the database joins at most five lists in one.
+  type Row = { asset_id: string; at: string; change: Change };
+  const rows = (await db.batch<Row>([
     `SELECT r.asset_id, s.at, 'approved' AS change FROM signatures s JOIN rulings r ON r.id = s.ruling_id
        WHERE s.role IN ('approved','standing') AND s.at > ?1 AND s.at <= ?2
      UNION ALL
      SELECT e.asset_id, e.at, 'withdrawn' AS change FROM events e
        WHERE e.type = 'Return' AND e.at > ?1 AND e.at <= ?2
-         AND EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = e.ruling_id AND s.role IN ('approved','standing'))
-     UNION ALL
-     SELECT c.original_asset_id, d.at, 'copies' AS change FROM copy_decisions d JOIN copies c ON c.id = d.copy_id
+         AND EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = e.ruling_id AND s.role IN ('approved','standing'))`,
+    // Copies: the Scholar's decision, or the copy's own SCCF id filled in later. Links: the Scholar confirmed an original.
+    `SELECT c.original_asset_id AS asset_id, d.at, 'copies' AS change FROM copy_decisions d JOIN copies c ON c.id = d.copy_id
        WHERE d.decision IN ('inherits','own_ruling') AND d.at > ?1 AND d.at <= ?2
      UNION ALL
-     SELECT x.asset_id, x.at, 'details' AS change FROM asset_detail_changes x WHERE x.at > ?1 AND x.at <= ?2
-     ORDER BY 2`,
-  ).bind(since, until).all<{ asset_id: string; at: string; change: Change }>();
+     SELECT c.original_asset_id, o.at, 'copies' AS change FROM copy_own_assets o JOIN copies c ON c.id = o.copy_id
+       WHERE o.at > ?1 AND o.at <= ?2
+     UNION ALL
+     SELECT p.copy_asset_id, w.at, 'inherited' AS change FROM wrap_link_decisions w JOIN wrap_link_proposals p ON p.id = w.proposal_id
+       WHERE w.decision = 'confirmed' AND w.at > ?1 AND w.at <= ?2
+     UNION ALL
+     SELECT x.asset_id, x.at, 'details' AS change FROM asset_detail_changes x WHERE x.at > ?1 AND x.at <= ?2`,
+  ].map((sql) => db.prepare(sql).bind(since, until)))).flatMap((r) => r.results);
+  rows.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const latest = new Map<string, { at: string; change: Change }>();
-  for (const r of results) latest.set(r.asset_id, { at: r.at, change: r.change });
+  for (const r of rows) latest.set(r.asset_id, { at: r.at, change: r.change });
   // A linked copy follows its original, so a change to the original is also a change to its copies.
   const links = await wrapLinks(db);
   for (const [copy, link] of links) {

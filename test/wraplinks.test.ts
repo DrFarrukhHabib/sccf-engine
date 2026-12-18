@@ -123,6 +123,18 @@ describe("links for older wrapped tokens", () => {
     expect((await apiGet("/v1/assets/WL-OLD")).ruling.inheritsFrom).toBe("WL-BTC");
   });
 
+  it("reports a confirmed link in /v1/changes, so a client's copy of the status never goes stale", async () => {
+    await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('WL-D', 'Doubtful coin', 'DC', 'NATIVE'), ('WL-WD', 'Wrapped DC', 'WDC', 'WRAP')").run();
+    await ruled("WL-D", "D-a", "Doubtful", "D1", "2026-11-20T00:00:00Z", "a coin");
+    await ruled("WL-WD", "WD-a", "Halal", "H1", "2026-11-20T00:00:00Z", "a wrapped coin");
+    const { id } = (await (await post("/analyst/wrap-links", { copyAssetId: "WL-WD", originalAssetId: "WL-D", hasFeature: false, note: "Backed by DC." })).json()) as any;
+    const of = async (since: string) => (await apiGet(`/v1/changes?since=${since}`)).changes.find((c: any) => c.assetId === "WL-WD");
+    expect(await of("2026-12-13")).toBeUndefined();
+    await decideLink(db, id, "confirmed", { by: BY }, "2026-12-14T00:00:00.000Z");
+    expect(await of("2026-12-13")).toMatchObject({ change: "inherited", ruling: { status: "Doubtful", inheritsFrom: "WL-D" } });
+    expect(await of("2026-12-15")).toBeUndefined();
+  });
+
   it("a rejected proposal puts the token back on the list with the Scholar's note", async () => {
     await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('WL-OLD2', 'Old Two', 'OW2', 'WRAP')").run();
     await ruled("WL-OLD2", "OLD2-a", "Halal", "H1", "2026-11-20T00:00:00Z", "another wrapped coin");

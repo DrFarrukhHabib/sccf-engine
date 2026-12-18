@@ -11,7 +11,7 @@ import { backfillList } from "../backfill";
 import { weeklyReport } from "../report";
 import { fastLane, MATCHES, RANKS } from "../waves";
 import { linkQueue, proposeLink } from "../wraplinks";
-import { Conflict, copyQueue, recordSurvey, submitCopyCheck, validateCopy, type CopySubmission } from "../copies";
+import { Conflict, copyQueue, linkOwnAsset, recordSurvey, submitCopyCheck, validateCopy, type CopySubmission } from "../copies";
 
 const BATCH = 15;
 /** Older approved rulings re-reviewed per run to complete the standard record. */
@@ -393,6 +393,10 @@ analyst.post("/drafts", async (c) => {
     ...(underlying ? [db.prepare("INSERT INTO ruling_underlying (ruling_id, underlying_asset_id, has_feature) VALUES (?, ?, ?)")
       .bind(id, underlying.assetId, underlying.hasFeature ? 1 : 0)] : []),
   ]);
+
+  // A copy the Scholar sent for its own ruling now has its own SCCF id: the original's list of copies names it.
+  // This holds whatever the result: a copy whose backing is lost is ruled without taking its original's status.
+  if (b.section === "WRAP" && b.underlyingAssetId) await linkOwnAsset(db, b.assetId, b.underlyingAssetId, b.networks ?? []);
 
   // An unchanged re-review is confirmed under the Scholar's standing approval (his decision of 10 December 2026);
   // anything else stays on the desk, and the reason is returned.

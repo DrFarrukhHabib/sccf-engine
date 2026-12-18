@@ -98,6 +98,8 @@ The protocol swaps only on six chains: Ethereum (chain id 1), Optimism (10), BNB
 - `summary`: one to three plain sentences for the Scholar.
 - `evidence`: at least two different pages, each `{text, sourceUrl, accessedAt}`.
 
+**A copy sent for its own ruling** reaches you as a token request naming its original and its contract addresses. Review it through WRAP with `underlyingAssetId` = that original, and list exactly those addresses in `networks`: the engine matches the address and chain to link the new token to the copy by itself.
+
 **After a return:** submit a new check with the same `copyId`, following the Scholar's note.
 
 Never guess: an unknown fact is `not_found`. The engine never approves a copy by itself.
