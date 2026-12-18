@@ -651,7 +651,7 @@ const chainNames = (json: string): string => {
   catch { return ""; }
 };
 const parsed = <T,>(json: string, fallback: T): T => { try { return JSON.parse(json) as T; } catch { return fallback; } };
-const KIND: Record<string, string> = { bridged: "Bridged copy", wrapped: "Wrapped copy", wrapped_native: "Wrapped native coin" };
+const KIND: Record<string, string> = { bridged: "Bridged copy", wrapped: "Wrapped copy", wrapped_native: "Wrapped native coin", native: "Native coin on another chain (bridged)" };
 const ANSWER: Record<string, string> = { yes: "Yes", no: "No", not_found: "Not found" };
 const DECISION: Record<string, string> = { inherits: "Same as the original", own_ruling: "Needs its own ruling", returned: "Returned" };
 

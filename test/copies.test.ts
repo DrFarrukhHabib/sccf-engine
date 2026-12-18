@@ -173,6 +173,40 @@ describe("the copy survey list", () => {
   });
 });
 
+describe("native coins and the priority list", () => {
+  const NATIVE = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+  const nativeEth = (over: Record<string, unknown> = {}) => check({ originalAssetId: "CP-ETH", name: "Ether on Arbitrum", ticker: "ETH", kind: "native",
+    chainIds: [42161], addresses: [{ chainId: 42161, address: NATIVE }], backingHeldBy: "bridge contract", backingName: "Arbitrum rollup bridge", ...over });
+
+  it("a native copy must use the native placeholder, and only a native copy may", () => {
+    const err = (b: any) => (validateCopy(b) as any).error as string | undefined;
+    expect(err(nativeEth({ addresses: [{ chainId: 42161, address: A1 }] }))).toMatch(/native coin's address/);
+    expect(err(check({ addresses: [{ chainId: 42161, address: NATIVE }] }))).toMatch(/only for kind native/);
+    expect(err(nativeEth())).toBeUndefined();
+  });
+
+  it("lists the Scholar's priority copies in his order, dropping each once submitted", async () => {
+    const labels = async () => (await analystGet("/analyst/queue")).copies.priority.map((p: any) => p.copyTicker + "@" + p.originalTicker + ":" + p.chainIds.join(","));
+    // Already submitted above: WETH (ETH, chain 1), USDC.e (USDC, Arbitrum), Binance-Peg ETH (ETH, BNB Chain).
+    const before = await labels();
+    expect(before[0]).toBe("WBNB@BNB:56");
+    expect(before).not.toContain("WETH@ETH:1,10,8453,42161");
+    expect(before).not.toContain("ETH@ETH:56");
+    expect(before).toContain("ETH@ETH:10,8453,42161");
+    const res = await post("/analyst/copies", nativeEth());
+    expect(res.status).toBe(201);
+    expect(await labels()).not.toContain("ETH@ETH:10,8453,42161");
+  });
+
+  it("serves a native copy with kind native once decided", async () => {
+    const k = (await db.prepare("SELECT k.id FROM copy_checks k JOIN copies c ON c.id = k.copy_id WHERE c.is_native = 1").first<{ id: string }>())!;
+    await decideCopy(db, k.id, "inherits", { by: BY });
+    const served = (await apiGet("/v1/assets/CP-ETH")).ruling.copies.find((x: any) => x.kind === "native");
+    expect(served).toMatchObject({ ticker: "ETH", inherits: true, referenceAddresses: [{ chainId: 42161, address: NATIVE }] });
+    expect((await db.prepare("SELECT kind FROM copies WHERE is_native = 1").first<{ kind: string }>())?.kind).toBe("bridged");
+  });
+});
+
 describe("records are append-only", () => {
   it("refuses to change or delete copies, checks, decisions and surveys", async () => {
     for (const sql of ["UPDATE copies SET name = 'x'", "DELETE FROM copy_checks", "UPDATE copy_decisions SET decision = 'inherits'", "DELETE FROM copy_surveys"])

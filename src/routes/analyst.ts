@@ -499,7 +499,7 @@ analyst.get("/copies", async (c) => {
   const assetId = c.req.query("assetId")?.trim();
   if (!assetId) return c.json(fail("assetId is required"), 422);
   const { results } = await c.env.DB.prepare(
-    `SELECT c.id AS copyId, c.name, c.ticker, c.kind,
+    `SELECT c.id AS copyId, c.name, c.ticker, CASE WHEN c.is_native = 1 THEN 'native' ELSE c.kind END AS kind,
        (SELECT d.decision FROM copy_checks k LEFT JOIN copy_decisions d ON d.check_id = k.id WHERE k.copy_id = c.id ORDER BY k.created_at DESC LIMIT 1) AS latest
      FROM copies c WHERE c.original_asset_id = ? ORDER BY c.id`,
   ).bind(assetId).all<{ copyId: string; name: string; ticker: string; kind: string; latest: string | null }>();

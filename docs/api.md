@@ -97,7 +97,7 @@ A bridged or wrapped copy of an asset (for example USDC.e on Arbitrum, WETH, or 
 | Field | Meaning |
 | --- | --- |
 | `copyId` | The copy's permanent id. |
-| `kind` | `bridged`, `wrapped` or `wrapped_native`. |
+| `kind` | `bridged`, `wrapped`, `wrapped_native`, or `native`: a chain's own coin that is another chain's asset (ETH on Arbitrum, Optimism and Base, bridged through each rollup's bridge; its reference address is `0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee`). |
 | `backingHeldBy` | Who holds what backs the copy: a bridge contract, the issuer, or a custodian, with its name. |
 | `chainIds` | The swap chains where the copy exists. |
 | `referenceAddresses` | Contract addresses found in research, **not checked on-chain** by the Screener. Use them only as a cross-check. |
