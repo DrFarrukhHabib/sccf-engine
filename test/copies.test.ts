@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { app } from "../src/index";
 import { hashKey } from "../src/auth/keys";
-import { approveSuggested, decideCopy, suggestion, validateCopy } from "../src/copies";
+import { approveSuggested, decideCopy, linkOwnAsset, suggestion, validateCopy } from "../src/copies";
 
 // Token identity, PR 2: whether a bridged or wrapped copy counts as its original asset. The Scholar decides each one.
 const db = env.DB;
@@ -163,6 +163,31 @@ describe("the AI Analyst's calls and the Scholar's decisions", () => {
   });
 });
 
+describe("a copy that gets its own SCCF id", () => {
+  const copyOf = async () => (await apiGet("/v1/assets/CP-ETH")).ruling.copies.find((x: any) => x.name === "Binance-Peg Ethereum");
+  it("the request names the contract addresses to review", async () => {
+    const req = await db.prepare("SELECT text FROM requests WHERE text LIKE 'Binance-Peg Ethereum%'").first<{ text: string }>();
+    expect(req?.text).toContain(`BNB Chain ${A2}`);
+  });
+  it("is linked only by the same address on the same chain, of the same original", async () => {
+    await asset("CP-BETH", "BETH", "Doubtful");
+    expect(await linkOwnAsset(db, "CP-BETH", "CP-ETH", [{ network: "Ethereum", address: A2 }])).toEqual([]); // another chain
+    expect(await linkOwnAsset(db, "CP-BETH", "CP-ETH", [{ network: "BNB Chain", address: A1 }])).toEqual([]); // another contract
+    expect(await linkOwnAsset(db, "CP-BETH", "CP-USDC", [{ network: "BNB Chain", address: A2 }])).toEqual([]); // another original
+    expect((await copyOf()).ownAssetId).toBeNull();
+  });
+  it("then serves the new id and reports the original's copy list as changed", async () => {
+    expect(await linkOwnAsset(db, "CP-BETH", "CP-ETH", [{ network: "BEP-20", address: A2.toUpperCase().replace("0X", "0x") }], "2026-12-09T00:00:00.000Z")).toHaveLength(1);
+    expect(await copyOf()).toMatchObject({ inherits: false, ownAssetId: "CP-BETH" });
+    const change = (await apiGet("/v1/changes?since=2026-12-08T00:00:00Z")).changes.find((x: any) => x.assetId === "CP-ETH");
+    expect(change.ruling.copies.find((x: any) => x.name === "Binance-Peg Ethereum").ownAssetId).toBe("CP-BETH");
+    expect(await linkOwnAsset(db, "CP-LINK", "CP-ETH", [{ network: "BNB Chain", address: A2 }])).toEqual([]); // already linked
+  });
+  it("an approved copy never carries an own id", async () => {
+    expect((await apiGet("/v1/assets/CP-USDC")).ruling.copies[0]).toMatchObject({ inherits: true, ownAssetId: null });
+  });
+});
+
 describe("the copy survey list", () => {
   it("offers Halal assets only, routing tokens first, until surveyed", async () => {
     const ids = async () => (await analystGet("/analyst/queue")).copies.survey.map((s: any) => s.assetId).filter((id: string) => id.startsWith("CP-"));
@@ -189,7 +214,7 @@ describe("native coins and the priority list", () => {
     const labels = async () => (await analystGet("/analyst/queue")).copies.priority.map((p: any) => p.copyTicker + "@" + p.originalTicker + ":" + p.chainIds.join(","));
     // Already submitted above: WETH (ETH, chain 1), USDC.e (USDC, Arbitrum), Binance-Peg ETH (ETH, BNB Chain).
     const before = await labels();
-    expect(before[0]).toBe("WBNB@BNB:56");
+    expect(before.slice(0, 2)).toEqual(["WETH@ETH:137", "WBNB@BNB:56"]); // WETH on Polygon is a separate, bridged copy
     expect(before).not.toContain("WETH@ETH:1,10,8453,42161");
     expect(before).not.toContain("ETH@ETH:56");
     expect(before).toContain("ETH@ETH:10,8453,42161");
@@ -209,7 +234,7 @@ describe("native coins and the priority list", () => {
 
 describe("records are append-only", () => {
   it("refuses to change or delete copies, checks, decisions and surveys", async () => {
-    for (const sql of ["UPDATE copies SET name = 'x'", "DELETE FROM copy_checks", "UPDATE copy_decisions SET decision = 'inherits'", "DELETE FROM copy_surveys"])
+    for (const sql of ["UPDATE copies SET name = 'x'", "DELETE FROM copy_checks", "UPDATE copy_decisions SET decision = 'inherits'", "DELETE FROM copy_surveys", "DELETE FROM copy_own_assets"])
       await expect(db.prepare(sql).run()).rejects.toThrow(/append-only/);
   });
 });

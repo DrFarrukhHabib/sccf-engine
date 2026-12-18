@@ -5,7 +5,7 @@
  * backing is held by a bridge contract or the issuer, can be verified, and the copy adds no feature such as yield.
  * Otherwise it needs its own ruling. The AI Analyst prepares each check; the engine never decides one by itself.
  */
-import { isSwapChainId } from "./chains";
+import { chainIdFor, isSwapChainId, SWAP_CHAINS } from "./chains";
 import { Refused } from "./review/approve";
 
 /** `native`: a chain's own coin that is another chain's asset (ETH on Arbitrum, Optimism, Base). Stored as bridged, marked native. */
@@ -20,6 +20,7 @@ export const NATIVE_ADDRESS = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
  */
 export const PRIORITY_COPIES = [
   { label: "WETH (wrapped ether)", originalTicker: "ETH", copyTicker: "WETH", kind: "wrapped_native", chainIds: [1, 10, 8453, 42161] },
+  { label: "WETH on Polygon (ether bridged through the Polygon PoS bridge)", originalTicker: "ETH", copyTicker: "WETH", kind: "bridged", chainIds: [137] },
   { label: "WBNB (wrapped BNB)", originalTicker: "BNB", copyTicker: "WBNB", kind: "wrapped_native", chainIds: [56] },
   { label: "WPOL (wrapped POL)", originalTicker: "POL", copyTicker: "WPOL", kind: "wrapped_native", chainIds: [137] },
   { label: "Native ETH on Arbitrum, Optimism and Base (bridged through each rollup's bridge)", originalTicker: "ETH", copyTicker: "ETH", kind: "native", chainIds: [10, 8453, 42161] },
@@ -39,8 +40,12 @@ export type CopyKind = (typeof COPY_KINDS)[number];
 export type HeldBy = (typeof HELD_BY)[number];
 type Tri = (typeof TRI)[number];
 
-/** Routing tokens surveyed first, so the protocol's usual routes are covered early. */
-export const PRIORITY_TICKERS = ["ETH", "BNB", "POL", "USDC", "USDT", "DAI", "BTC"];
+/**
+ * Assets surveyed first: routing tokens, then those with an address in the protocol's whitelist that the Screener does
+ * not list and that may be a bridged copy (from whitelist v2.1.0, 18 December 2026).
+ */
+export const PRIORITY_TICKERS = ["ETH", "BNB", "POL", "USDC", "USDT", "DAI", "BTC",
+  "ATOM", "CRV", "APE", "WBTC", "FRAX", "TON", "ICP", "JITOSOL", "XCN", "COW", "CC", "ACU", "ESP"];
 /** Assets offered for a copy survey per AI Analyst run. */
 export const SURVEY_BATCH = 10;
 
@@ -165,15 +170,19 @@ export async function submitCopyCheck(db: D1Database, v: Clean, now = new Date()
 /** A request that clashes with what is already recorded (answered 409). */
 export class Conflict extends Error {}
 
+/** A check's addresses in words, for the AI Analyst: "BNB Chain 0x…, Base 0x…". */
+const addressList = (json: string) => (JSON.parse(json) as { chainId: number; address: string }[])
+  .map((a) => `${SWAP_CHAINS.find((x) => x.chainId === a.chainId)?.name ?? a.chainId} ${a.address}`).join(", ");
+
 export type Decision = "inherits" | "own_ruling" | "returned";
 
 /** The Scholar's decision on one check. A copy that needs its own ruling becomes a token request for the AI Analyst. */
 export async function decideCopy(db: D1Database, checkId: string, decision: Decision, opts: { note?: string; ownAssetId?: string; by: string }, now = new Date().toISOString()) {
   const k = await db.prepare(
-    `SELECT k.id, k.copy_id, c.name, c.ticker, c.original_asset_id, a.name AS original_name,
+    `SELECT k.id, k.copy_id, k.addresses, c.name, c.ticker, c.original_asset_id, a.name AS original_name,
        EXISTS (SELECT 1 FROM copy_decisions d WHERE d.check_id = k.id) AS decided
      FROM copy_checks k JOIN copies c ON c.id = k.copy_id JOIN assets a ON a.id = c.original_asset_id WHERE k.id = ?`,
-  ).bind(checkId).first<{ id: string; copy_id: string; name: string; ticker: string; original_asset_id: string; original_name: string; decided: number }>();
+  ).bind(checkId).first<{ id: string; copy_id: string; addresses: string; name: string; ticker: string; original_asset_id: string; original_name: string; decided: number }>();
   if (!k) throw new Refused("No such copy check");
   if (k.decided) throw new Refused(`This check of ${k.name} has already been decided`);
   const note = opts.note?.trim() || null;
@@ -187,8 +196,22 @@ export async function decideCopy(db: D1Database, checkId: string, decision: Deci
     .bind(k.id, k.copy_id, decision, own, note, opts.by, now)];
   if (decision === "own_ruling" && !own)
     stmts.push(db.prepare("INSERT INTO requests (id, type, text, at) VALUES (?, 'scholar-token', ?, ?)").bind(crypto.randomUUID(),
-      `${k.name} (${k.ticker}): register and review it as a wrapped or bridged copy of ${k.original_name} (${k.original_asset_id}), through WRAP (copy ${k.copy_id})${note ? `. Note: ${note}` : ""}`, now));
+      `${k.name} (${k.ticker}): register and review it as a wrapped or bridged copy of ${k.original_name} (${k.original_asset_id}), through WRAP (copy ${k.copy_id}), listing in networks its contract addresses: ${addressList(k.addresses)}${note ? `. Note: ${note}` : ""}`, now));
   await db.batch(stmts);
+}
+
+/**
+ * Gives copies that need their own ruling their own SCCF id, once a wrapped token with that ruling exists (18 December
+ * 2026). The token is matched by contract address and chain, never by name: its original must be the copy's original,
+ * and one of its addresses must be one of the copy's. Called for each WRAP draft, so nobody has to link them by hand.
+ */
+export async function linkOwnAsset(db: D1Database, assetId: string, originalAssetId: string, networks: { network: string; address: string }[], now = new Date().toISOString()): Promise<string[]> {
+  const mine = new Set(networks.map((n) => `${chainIdFor(n.network)}|${n.address.trim().toLowerCase()}`));
+  const open = [...(await servedCopies(db, [originalAssetId]))].flatMap(([, list]) => list)
+    .filter((x) => !x.inherits && !x.ownAssetId && x.referenceAddresses.some((a) => mine.has(`${a.chainId}|${a.address.toLowerCase()}`)));
+  if (open.length === 0) return [];
+  await db.batch(open.map((x) => db.prepare("INSERT OR IGNORE INTO copy_own_assets (copy_id, asset_id, at) VALUES (?, ?, ?)").bind(x.copyId, assetId, now)));
+  return open.map((x) => x.copyId);
 }
 
 export interface ServedCopy {
@@ -203,7 +226,8 @@ export interface ServedCopy {
 export async function servedCopies(db: D1Database, assetIds?: string[], asOf = "9999-12-31"): Promise<Map<string, ServedCopy[]>> {
   const ids = assetIds ? JSON.stringify(assetIds) : null;
   const sql = `SELECT c.id, c.original_asset_id, c.name, c.ticker, CASE WHEN c.is_native = 1 THEN 'native' ELSE c.kind END AS kind, k.backing_held_by, k.backing_name, k.chain_ids, k.addresses,
-      d.decision, d.own_asset_id, d.at
+      d.decision, d.at, CASE WHEN d.decision = 'own_ruling' THEN COALESCE(d.own_asset_id,
+        (SELECT o.asset_id FROM copy_own_assets o WHERE o.copy_id = c.id AND o.at <= ?1)) END AS own_asset_id
     FROM copies c JOIN copy_decisions d ON d.copy_id = c.id JOIN copy_checks k ON k.id = d.check_id
     WHERE d.id = (SELECT MAX(d2.id) FROM copy_decisions d2 WHERE d2.copy_id = c.id AND d2.decision IN ('inherits', 'own_ruling') AND d2.at <= ?1)
       ${ids ? "AND c.original_asset_id IN (SELECT value FROM json_each(?2))" : ""}

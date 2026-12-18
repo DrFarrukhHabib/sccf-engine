@@ -11,7 +11,7 @@ import { backfillList } from "../backfill";
 import { weeklyReport } from "../report";
 import { fastLane, MATCHES, RANKS } from "../waves";
 import { linkQueue, proposeLink } from "../wraplinks";
-import { Conflict, copyQueue, recordSurvey, submitCopyCheck, validateCopy, type CopySubmission } from "../copies";
+import { Conflict, copyQueue, linkOwnAsset, recordSurvey, submitCopyCheck, validateCopy, type CopySubmission } from "../copies";
 
 const BATCH = 15;
 /** Older approved rulings re-reviewed per run to complete the standard record. */
@@ -152,6 +152,8 @@ interface DraftBody {
   feature?: { section: string; answers: Record<string, Answer>; codes?: Record<string, Code> };
   /** Tokenized shares ruled "Check the company": the company behind the token, so users can screen it themselves. */
   company?: { name?: string; stockTicker?: string; exchange?: string };
+  /** Gold and silver tokens: the metal behind the token. The same metal is exchanged only in equal weight. */
+  metal?: string;
   /** A plain-language report for the Scholar, in full sentences. Internal only. */
   briefing?: { project?: string; token?: string; findings?: string[]; uncertain?: string[]; reasoning?: string } | null;
 }
@@ -345,6 +347,15 @@ analyst.post("/drafts", async (c) => {
     company = { name, stockTicker, exchange };
   }
 
+  // Gold and silver tokens: the metal is stored with the ruling, so a swapping app never swaps gold directly for gold.
+  let metal: string | null = null;
+  if (b.section === "GOLD" || asset.class === "GOLD") {
+    if (b.metal !== "gold" && b.metal !== "silver") return c.json(fail("metal is required for a gold or silver token: \"gold\" or \"silver\""), 422);
+    metal = b.metal;
+  } else if (b.metal !== undefined && b.metal !== null) {
+    return c.json(fail("metal is only for tokens ruled through the GOLD table"), 422);
+  }
+
   const now = new Date().toISOString();
   let card;
   try {
@@ -390,9 +401,14 @@ analyst.post("/drafts", async (c) => {
         .bind(b.assetId, id, n.network.trim(), n.address.trim(), now)),
     ...(company ? [db.prepare("INSERT INTO ruling_company (ruling_id, name, stock_ticker, exchange) VALUES (?, ?, ?, ?)")
       .bind(id, company.name, company.stockTicker, company.exchange)] : []),
+    ...(metal ? [db.prepare("INSERT INTO ruling_metal (ruling_id, metal) VALUES (?, ?)").bind(id, metal)] : []),
     ...(underlying ? [db.prepare("INSERT INTO ruling_underlying (ruling_id, underlying_asset_id, has_feature) VALUES (?, ?, ?)")
       .bind(id, underlying.assetId, underlying.hasFeature ? 1 : 0)] : []),
   ]);
+
+  // A copy the Scholar sent for its own ruling now has its own SCCF id: the original's list of copies names it.
+  // This holds whatever the result: a copy whose backing is lost is ruled without taking its original's status.
+  if (b.section === "WRAP" && b.underlyingAssetId) await linkOwnAsset(db, b.assetId, b.underlyingAssetId, b.networks ?? []);
 
   // An unchanged re-review is confirmed under the Scholar's standing approval (his decision of 10 December 2026);
   // anything else stays on the desk, and the reason is returned.

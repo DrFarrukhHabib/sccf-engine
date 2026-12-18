@@ -442,6 +442,22 @@ describe("wrapped tokens take the underlying's ruling", () => {
     expect((await db.prepare("SELECT has_feature FROM ruling_underlying WHERE ruling_id = ?").bind(body.rulingId).first<{ has_feature: number }>())?.has_feature).toBe(1);
   });
 
+  it("a draft for a copy the Scholar sent for its own ruling links the copy to the new token, whatever the result", async () => {
+    const at = "2026-12-18T00:00:00Z", address = "0x00000000000000000000000000000000000000b7";
+    await db.batch([
+      db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('SCCF-9001', 'Peg Bitcoin', 'PBTC', 'WRAP')"),
+      db.prepare("INSERT INTO copies (id, original_asset_id, name, ticker, kind, created_at) VALUES ('SCCF-0013-C01', 'SCCF-0013', 'Peg Bitcoin', 'PBTC', 'bridged', ?)").bind(at),
+      db.prepare("INSERT INTO copy_checks (id, copy_id, backing_held_by, backing_name, backing_verifiable, added_feature, chain_ids, addresses, summary, evidence, created_at) VALUES ('CK-PB', 'SCCF-0013-C01', 'custodian', 'X', 'no', 'no', '[56]', ?, 's', '[]', ?)").bind(JSON.stringify([{ chainId: 56, address }]), at),
+      db.prepare("INSERT INTO copy_decisions (check_id, copy_id, decision, by_whom, at) VALUES ('CK-PB', 'SCCF-0013-C01', 'own_ruling', 'x', ?)").bind(at),
+    ]);
+    const linked = () => db.prepare("SELECT asset_id FROM copy_own_assets WHERE copy_id = 'SCCF-0013-C01'").first();
+    // WRAP-1 yes (backing lost) decides without taking the original's ruling.
+    const res = await post("/analyst/drafts", { ...wbtc, assetId: "SCCF-9001", answers: { ...wbtc.answers, "WRAP-1": "yes" }, networks: [{ network: "BNB Chain", address }] });
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as any).status).not.toBe("Halal");
+    expect(await linked()).toEqual({ asset_id: "SCCF-9001" });
+  });
+
   it("refuses a wrapped token whose underlying has no approved ruling", async () => {
     const res = await post("/analyst/drafts", { ...wbtc, underlyingAssetId: "SCCF-0104" });
     expect(res.status).toBe(422);

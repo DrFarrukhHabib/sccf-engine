@@ -28,13 +28,13 @@ const DRAFTS = `
   WHERE NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = r.id AND s.role IN ('approved', 'standing'))
     AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')`;
 const COLS = `x.id, x.asset_id, x.status, x.prepared_at, x.created_at, x.signed_at, a.name, a.ticker, a.class, a.coingecko_id, a.next_review,
-  p.card_json, p.what, p.why, p.how, p.know, rc.name AS company_name, rc.stock_ticker AS company_ticker, rc.exchange AS company_exchange`;
+  p.card_json, p.what, p.why, p.how, p.know, rc.name AS company_name, rc.stock_ticker AS company_ticker, rc.exchange AS company_exchange, rm.metal`;
 
 interface Row {
   id: string; asset_id: string; status: string; prepared_at: string | null; created_at: string; signed_at: string | null;
   name: string; ticker: string; class: string; coingecko_id: string | null; next_review: string | null; card_json: string | null;
   what: string | null; why: string | null; how: string | null; know: string | null;
-  company_name: string | null; company_ticker: string | null; company_exchange: string | null;
+  company_name: string | null; company_ticker: string | null; company_exchange: string | null; metal: string | null;
 }
 interface AddressRow { asset_id: string; ruling_id: string | null; network: string; address: string; verified: number; approved: number }
 type Networks = Map<string, AddressRow[]>;
@@ -76,6 +76,8 @@ function present(r: Row, networks: Networks, copies: Copies) {
     summary: { whatItIs: r.what, why: r.why, howToUse: r.how, thingsToKnow: r.know },
     // Tokenized shares ruled "Check the company": the company, for a Shariah stock-screening service. Null otherwise.
     company: r.company_name ? { name: r.company_name, stockTicker: r.company_ticker, exchange: r.company_exchange } : null,
+    // Gold and silver tokens: the metal. Two tokens of the same metal are never swapped directly for each other.
+    metal: r.metal,
     tiles: card.tiles ?? [], activity: card.activity ?? null,
     approvedAt, lastReviewed, nextReview: approvedAt ? r.next_review : null, updatedAt: r.signed_at ?? r.created_at,
     preliminary: !approvedAt, ...(approvedAt ? {} : { disclaimer: DISCLAIMER }),
@@ -107,6 +109,9 @@ function follow(copy: Item, original: Item | undefined, link: Link): Item | null
   };
 }
 
+/** A wrapped copy of a gold or silver token carries its original's metal, whether or not its status follows. */
+const withMetal = (copy: Item, original: Item | undefined): Item => (original?.metal ? { ...copy, metal: original.metal } : copy);
+
 /**
  * The record in force for each asset: the newest approval (as of `asOf`), or for a preliminary client a newer draft.
  * `assetIds` narrows it to some assets. Always a fixed number of database queries (at most five), however many assets,
@@ -121,7 +126,7 @@ async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary
   const scope = opts.assetIds ? [...new Set([...opts.assetIds, ...opts.assetIds.flatMap((id) => (links.has(id) ? [links.get(id)!.originalAssetId] : []))])] : undefined;
   const ids = scope ? JSON.stringify(scope) : null;
   const only = (col: string, param: string) => (ids ? `AND ${col} IN (SELECT value FROM json_each(${param}))` : "");
-  const signedRows = (await db.prepare(`SELECT ${COLS} FROM (${SIGNED}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id LEFT JOIN ruling_company rc ON rc.ruling_id = x.id
+  const signedRows = (await db.prepare(`SELECT ${COLS} FROM (${SIGNED}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id LEFT JOIN ruling_company rc ON rc.ruling_id = x.id LEFT JOIN ruling_metal rm ON rm.ruling_id = x.id
       WHERE x.rn = 1 ${only("x.asset_id", "?2")} ORDER BY x.asset_id`).bind(...(ids ? [asOf, ids] : [asOf])).all<Row>()).results;
   const nets: Networks = new Map();
   const addr = db.prepare(`SELECT n.asset_id, n.ruling_id, n.network, n.address, n.verified, ${ADDRESS_APPROVED} AS approved
@@ -134,13 +139,14 @@ async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary
   const items = new Map<string, Item>();
   for (const [k, item] of approved) {
     const link = links.get(k);
-    const shown = link && item.class === "WRAP" ? follow(item, approved.get(link.originalAssetId), link) : item;
+    const original = link && item.class === "WRAP" ? approved.get(link.originalAssetId) : undefined;
+    const shown = link && item.class === "WRAP" ? follow(withMetal(item, original), original, link) : item;
     if (shown) items.set(k, shown);
   }
   // On a past date, the next review date held then is not recorded; today's would mislead.
   if (opts.asOf) for (const item of items.values()) item.nextReview = null;
   if (opts.preliminary && !opts.asOf) {
-    const drafts = db.prepare(`SELECT ${COLS} FROM (${DRAFTS}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id LEFT JOIN ruling_company rc ON rc.ruling_id = x.id
+    const drafts = db.prepare(`SELECT ${COLS} FROM (${DRAFTS}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id LEFT JOIN ruling_company rc ON rc.ruling_id = x.id LEFT JOIN ruling_metal rm ON rm.ruling_id = x.id
       WHERE x.rn = 1 ${only("x.asset_id", "?1")} ORDER BY x.asset_id`);
     for (const d of (await (ids ? drafts.bind(ids) : drafts).all<Row>()).results) {
       const s = signed.get(d.asset_id);
@@ -278,22 +284,30 @@ api.get("/changes", async (c) => {
   // Taken before the query, and never earlier than `since`, so the window only moves forward.
   const lagged = bookmarkNow();
   const until = lagged > since ? lagged : since;
-  const { results } = await db.prepare(
+  // Two queries, because the database joins at most five lists in one.
+  type Row = { asset_id: string; at: string; change: Change };
+  const rows = (await db.batch<Row>([
     `SELECT r.asset_id, s.at, 'approved' AS change FROM signatures s JOIN rulings r ON r.id = s.ruling_id
        WHERE s.role IN ('approved','standing') AND s.at > ?1 AND s.at <= ?2
      UNION ALL
      SELECT e.asset_id, e.at, 'withdrawn' AS change FROM events e
        WHERE e.type = 'Return' AND e.at > ?1 AND e.at <= ?2
-         AND EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = e.ruling_id AND s.role IN ('approved','standing'))
-     UNION ALL
-     SELECT c.original_asset_id, d.at, 'copies' AS change FROM copy_decisions d JOIN copies c ON c.id = d.copy_id
+         AND EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = e.ruling_id AND s.role IN ('approved','standing'))`,
+    // Copies: the Scholar's decision, or the copy's own SCCF id filled in later. Links: the Scholar confirmed an original.
+    `SELECT c.original_asset_id AS asset_id, d.at, 'copies' AS change FROM copy_decisions d JOIN copies c ON c.id = d.copy_id
        WHERE d.decision IN ('inherits','own_ruling') AND d.at > ?1 AND d.at <= ?2
      UNION ALL
-     SELECT x.asset_id, x.at, 'details' AS change FROM asset_detail_changes x WHERE x.at > ?1 AND x.at <= ?2
-     ORDER BY 2`,
-  ).bind(since, until).all<{ asset_id: string; at: string; change: Change }>();
+     SELECT c.original_asset_id, o.at, 'copies' AS change FROM copy_own_assets o JOIN copies c ON c.id = o.copy_id
+       WHERE o.at > ?1 AND o.at <= ?2
+     UNION ALL
+     SELECT p.copy_asset_id, w.at, 'inherited' AS change FROM wrap_link_decisions w JOIN wrap_link_proposals p ON p.id = w.proposal_id
+       WHERE w.decision = 'confirmed' AND w.at > ?1 AND w.at <= ?2
+     UNION ALL
+     SELECT x.asset_id, x.at, 'details' AS change FROM asset_detail_changes x WHERE x.at > ?1 AND x.at <= ?2`,
+  ].map((sql) => db.prepare(sql).bind(since, until)))).flatMap((r) => r.results);
+  rows.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const latest = new Map<string, { at: string; change: Change }>();
-  for (const r of results) latest.set(r.asset_id, { at: r.at, change: r.change });
+  for (const r of rows) latest.set(r.asset_id, { at: r.at, change: r.change });
   // A linked copy follows its original, so a change to the original is also a change to its copies.
   const links = await wrapLinks(db);
   for (const [copy, link] of links) {
