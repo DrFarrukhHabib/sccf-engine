@@ -12,7 +12,7 @@ const call = (path: string, init: RequestInit = {}) => app.request(path, { ...in
 const rawPost = (path: string, body: unknown) => call(path, { method: "POST", body: JSON.stringify(body) });
 const SAMPLE_BRIEFING = {
   project: "The project runs a payments network that lets people send digital dollars between countries.",
-  token: "The token is the network's dollar coin; each coin is backed by cash and short-term reserves held by the issuer.",
+  token: "USD Coin is the network's dollar coin; each coin is backed by cash and short-term reserves held by the issuer.",
   findings: ["The token pays its holders no interest.", "The issuer keeps the interest earned on its reserves."],
   uncertain: [],
   reasoning: "No check in the stablecoin table found interest reaching holders, so the table's last line gives Halal with the spot-exchange condition.",
@@ -28,7 +28,13 @@ const sourced = (b: any) => {
   return { ...b, evidence, briefing: b.briefing === undefined ? SAMPLE_BRIEFING : b.briefing,
     networks: b.networks === undefined ? [{ network: "Ethereum", address: "0x0000000000000000000000000000000000000001" }] : b.networks };
 };
-const post = (path: string, body: any) => rawPost(path, path === "/analyst/drafts" ? sourced(body) : body);
+/** The default briefing names the draft's own token, as the engine requires. */
+const post = async (path: string, body: any) => {
+  if (path !== "/analyst/drafts") return rawPost(path, body);
+  const a = await db.prepare("SELECT name FROM assets WHERE id = ?").bind(body.assetId ?? "").first<{ name: string }>();
+  const own = body.briefing === undefined && a && a.name !== "USD Coin" ? { ...SAMPLE_BRIEFING, token: `${a.name} is the token of the network.` } : body.briefing;
+  return rawPost(path, sourced({ ...body, briefing: own }));
+};
 
 const ZERO_OK = { "ZERO-1": "yes", "ZERO-2": "no", "ZERO-3": "no", "ZERO-4": "no" } as const;
 const ZERO_WRAP = { "ZERO-1": "yes", "ZERO-2": "yes", "ZERO-3": "no", "ZERO-4": "no" } as const;

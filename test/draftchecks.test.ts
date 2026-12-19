@@ -11,7 +11,7 @@ const post = (path: string, body: unknown) => app.request(path, { method: "POST"
 const ZERO_OK = { "ZERO-1": "yes", "ZERO-2": "no", "ZERO-3": "no", "ZERO-4": "no" };
 const BRIEF = {
   project: "The project runs a cloud storage service that people pay for with its token.",
-  token: "The token is used to pay for storage on the network; holders receive nothing else.",
+  token: "Storage Coin is used to pay for storage on the network; holders receive nothing else.",
   findings: ["The token pays for a real storage service.", "No interest or gambling product is attached to it."],
   uncertain: [], reasoning: "No check in the utility table found a concern, so the table's last line gives Halal.",
 };
@@ -49,7 +49,7 @@ describe("the table must fit the token", () => {
     const ok = await draft();
     expect(ok.status).toBe(201);
     expect(((await ok.json()) as any).sendToScholar).toBe(false);
-    const other = await draft({ assetId: "DC-2" });
+    const other = await draft({ assetId: "DC-2", briefing: { ...BRIEF, token: "Game Coin is used to pay for storage on the network." } });
     expect(other.status).toBe(201);
     const body = (await other.json()) as any;
     expect(body.sendToScholar).toBe(true);
