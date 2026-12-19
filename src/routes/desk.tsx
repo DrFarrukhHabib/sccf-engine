@@ -9,8 +9,9 @@ import { compare } from "../review/compare";
 import type { Bindings } from "../index";
 import { fastLane, freezeWave, waveProgress } from "../waves";
 import { weeklyReport } from "../report";
-import { CardPage, CopiesPage, KeysPage, LibraryPage, NetworksPage, QuestionsPage, QueuePage, RulebookPage, RulesPage, RulingPage } from "../views/pages";
+import { CardPage, CopiesPage, KeysPage, LibraryPage, NetworksPage, QualityPage, QuestionsPage, QueuePage, RulebookPage, RulesPage, RulingPage } from "../views/pages";
 import { loadCatalog } from "../catalog/load";
+import { decideQuality, qualityView, runQuality } from "../quality";
 import { chainIdFor } from "../chains";
 import { approveSuggested, decidedChecks, decideCopy, waitingChecks, type Decision } from "../copies";
 import { decideLink, pendingLinks } from "../wraplinks";
@@ -259,6 +260,14 @@ export function createDesk(opts: DeskOptions = {}) {
     await db.prepare("UPDATE rule_proposals SET decision = ?, note = ? WHERE id = ? AND decision IS NULL")
       .bind(f.decision, f.note?.trim() || null, id).run();
   }, "/desk/rules"));
+
+  // Data check: what the daily look over every published ruling found, and the spot-check list. Changes no ruling.
+  desk.get("/quality", async (c) => c.html(<QualityPage v={await qualityView(c.env.DB)} />));
+  desk.post("/quality/run", async (c) => {
+    await runQuality(c.env.DB);
+    return c.redirect("/desk/quality", 303);
+  });
+  desk.post("/quality/decide", act((db, _id, f, by) => decideQuality(db, f, by), "/desk/quality"));
 
   desk.get("/library", async (c) => {
     const { results } = await c.env.DB.prepare(

@@ -3,7 +3,7 @@
  * stored under another token's SCCF id, and would have turned a Haram ruling into Halal. The engine now refuses a draft
  * or question that nowhere names its own token, so the AI Analyst corrects the id in the same run.
  */
-const GENERIC = new Set(["token", "tokens", "tokenized", "tokenised", "coin", "coins", "protocol", "finance", "network", "networks", "chain",
+export const GENERIC = new Set(["token", "tokens", "tokenized", "tokenised", "coin", "coins", "protocol", "finance", "network", "networks", "chain",
   "labs", "stock", "stocks", "bstocks", "ondo", "wrapped", "bridged", "staked", "digital", "crypto", "dollar", "dollars", "cash", "money", "gold",
   "silver", "game", "games", "gaming", "world", "global", "first", "open", "security", "technology", "foundation", "ecosystem", "formerly",
   "group", "project", "platform", "exchange", "bitcoin", "ethereum", "solana", "with", "from", "that", "this"]);
