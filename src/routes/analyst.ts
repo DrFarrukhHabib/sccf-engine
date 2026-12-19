@@ -20,7 +20,7 @@ const BACKFILL = 10;
 /** Analysts may log these; approvals and returns come only from the review desk. */
 const ANALYST_EVENTS = ["First", "Re-review", "Trigger", "Migration", "Note"];
 
-async function sameKey(a: string, b: string): Promise<boolean> {
+export async function sameKey(a: string, b: string): Promise<boolean> {
   const enc = new TextEncoder();
   const [x, y] = await Promise.all([crypto.subtle.digest("SHA-256", enc.encode(a)), crypto.subtle.digest("SHA-256", enc.encode(b))]);
   const [p, q] = [new Uint8Array(x), new Uint8Array(y)];
@@ -81,13 +81,13 @@ const seen = (db: D1Database, read: boolean) => {
 };
 
 /**
- * Tokens the Scholar returned or reopened that still have no newer draft. They stay on this list until a new
+ * Tokens the Scholar returned or reopened, or the Checker returned, that still have no newer draft. They stay on this list until a new
  * draft arrives, even if the answer was marked applied without one.
  */
 export const REDRAFTS_SQL = `SELECT q.id AS questionId, q.asset_id AS assetId, a.name, a.ticker, q.answer AS note, q.answered_at AS answeredAt,
     (SELECT r.id FROM rulings r WHERE r.asset_id = q.asset_id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS supersedes
   FROM questions q JOIN assets a ON a.id = q.asset_id
-  WHERE q.answer IS NOT NULL AND (q.question LIKE 'Returned by the Scholar%' OR q.question LIKE 'Reopened by the Scholar%')
+  WHERE q.answer IS NOT NULL AND (q.question LIKE 'Returned by the Scholar%' OR q.question LIKE 'Reopened by the Scholar%' OR q.question LIKE 'Returned by the Checker%')
     AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.asset_id = q.asset_id AND n.created_at > q.answered_at)
   ORDER BY q.answered_at`;
 
@@ -200,7 +200,7 @@ async function qualityFloor(db: D1Database, assetId: string, answers: Record<str
     }
     const scholar = url.match(SCHOLAR);
     if (scholar) {
-      const q = await db.prepare("SELECT 1 FROM questions WHERE id = ? AND asset_id = ? AND answer IS NOT NULL").bind(scholar[1], assetId).first();
+      const q = await db.prepare("SELECT 1 FROM questions WHERE id = ? AND asset_id = ? AND answer IS NOT NULL AND question NOT LIKE 'Returned by the Checker%'").bind(scholar[1], assetId).first();
       if (!q) return `${id} cites ${url}, which is not an answered question for ${assetId}`;
       continue;
     }

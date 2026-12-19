@@ -30,6 +30,24 @@ export const Comparison = ({ r }: { r: Row }) => {
     : <span class="changed">{r.pub_status ? "Changes the published ruling" : "Changed"}: {base} → {r.status}</span>;
 };
 
+/** The Checker's verdict on a waiting draft. */
+export const CheckTag = ({ r }: { r: Row }) =>
+  r.check_verdict === "passed" ? <span class="tag-ok" title={r.check_summary}>✓ Checked</span>
+    : r.check_verdict ? <span class="flag" title={r.check_summary}>The Checker found a problem</span>
+    : <span class="muted">Not checked yet</span>;
+
+const CheckDetails = ({ r }: { r: Row }) => {
+  let problems: { where: string; problem: string; sourceUrl?: string }[] = [];
+  try { problems = JSON.parse(r.check_problems ?? "[]"); } catch { /* shown without the list */ }
+  return (
+    <>
+      <p><CheckTag r={r} />{r.check_at && <span class="muted"> {dubaiTime(r.check_at)}</span>}</p>
+      {r.check_summary && <p>{r.check_summary}</p>}
+      {problems.length > 0 && <ul>{problems.map((p) => <li><b>{p.where}:</b> {p.problem}{p.sourceUrl && /^https?:\/\//.test(p.sourceUrl) && <> <a href={p.sourceUrl} target="_blank" rel="noopener noreferrer">source</a></>}</li>)}</ul>}
+    </>
+  );
+};
+
 /** One open question: its options as buttons that fill the answer box, an Other choice, and Save. */
 /** A question's background: structured (what it is, facts found, not found) or older plain text kept line by line. */
 const QuestionContext = ({ context }: { context: string | null }) => {
@@ -62,6 +80,7 @@ export const QuestionBox = ({ q, back }: { q: Row; back?: string }) => {
   return (
     <div class="card qcard">
       <p class="who">{q.asset_name ? `${q.asset_name} (${q.asset_id})` : q.asset_id ?? "General question"}</p>
+      {q.check_summary && <p><span class="flag">The Checker found a problem with this token's draft</span> {q.check_summary}</p>}
       <p class="ask">{q.question}</p>
       <QuestionContext context={q.context} />
       <form method="post" action={`/desk/questions/${q.id}/answer`}>
@@ -90,7 +109,7 @@ const CONFIDENCE_RANK: Record<string, string> = { High: "1", Medium: "2", Low: "
 /** In the one-click "Approve these" set: same status as the old system (the table's rows), High confidence, no open question. */
 /** Must agree with MATCHING in routes/desk.tsx: what the green button approves. */
 const oneClick = (r: Row) => r.confidence === "High" && !(r.open_questions > 0) && !r.send_to_scholar
-  && r.old_status === r.status && r.old_code === r.code && (!r.pub_status || (r.pub_status === r.status && r.pub_code === r.code));
+  && (!r.check_verdict || r.check_verdict === "passed") && r.old_status === r.status && r.old_code === r.code && (!r.pub_status || (r.pub_status === r.status && r.pub_code === r.code));
 
 const DraftTable = ({ rows, approve = false, back = "/desk/queue" }: { rows: Row[]; approve?: boolean; back?: string }) => (
   <table class="sortable">
@@ -102,6 +121,7 @@ const DraftTable = ({ rows, approve = false, back = "/desk/queue" }: { rows: Row
           <td data-sort={resultKey(r.old_status, r.old_code)}><Status status={r.old_status} code={r.old_code} /></td>
           <td data-sort={resultKey(r.status, r.code)}><Status status={r.status} code={r.code} /></td>
           <td><Comparison r={r} />{r.open_questions > 0 && <><br /><span class="flag">Question waiting</span></>}
+            <br /><CheckTag r={r} />
             {approve && oneClick(r) && <><br /><span class="tag-ok" title="Approved when you press the green button above">✓ In one-click approval</span></>}</td>
           <td data-sort={CONFIDENCE_RANK[r.confidence] ?? "9"}>{r.confidence}</td>
           <td class="acts">
@@ -231,7 +251,7 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible: _el
           <>
             <form method="post" action="/desk/approve-matching" class="card oneclick">
               <div>
-                <b>{marked.length}</b> of these are marked <span class="tag-ok">✓ In one-click approval</span>: same status and code as the old system, High confidence, no open question, and not marked by the engine for your own look.
+                <b>{marked.length}</b> of these are marked <span class="tag-ok">✓ In one-click approval</span>: same status and code as the old system, High confidence, no open question, not marked by the engine for your own look, and no problem found by the Checker.
                 {marked.length > 0 && <p class="muted" style="margin:6px 0 0">The button approves: {marked.map((r) => r.ticker).join(", ")}.</p>}
               </div>
               <button class="approve" disabled={marked.length === 0}>Approve the {marked.length} marked {marked.length === 1 ? "draft" : "drafts"}</button>
@@ -265,7 +285,7 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible: _el
         </p>
         {returned.length === 0 ? <p class="empty">Nothing here.</p> : (
           <table>
-            <thead><tr><th>Token</th><th>Your note</th><th>Returned</th></tr></thead>
+            <thead><tr><th>Token</th><th>Note</th><th>Returned</th></tr></thead>
             <tbody>{returned.map((r) => {
               const missed = analystSeen && r.returned_at && analystSeen > r.returned_at;
               return (
@@ -360,6 +380,12 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
     <Section cls="s-brief" title="AI Analyst's briefing" hint="A plain-language report from the AI Analyst, to help you decide. It is never shown to users.">
       <Briefing json={r.briefing ?? null} />
     </Section>
+
+    {(isOpen || r.check_verdict) && (
+      <Section cls="s-brief" title="The Checker" hint="A second AI opens the draft's sources and confirms that they support it. It never approves or changes a ruling.">
+        <CheckDetails r={r} />
+      </Section>
+    )}
 
     {publicText && (
       <Section cls="s-main" title="What users will read" hint="This is exactly what every client receives. Approving the ruling approves this text.">

@@ -834,3 +834,22 @@ describe("Token details on the ruling page", () => {
     expect(after).toContain("Contract migrated");
   });
 });
+
+describe("the Checker on the desk", () => {
+  it("shows its finding, and a draft with a problem is left out of one-click approval", async () => {
+    await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class, old_status, old_code) VALUES ('SCCF-0998', 'Faulty Coin', 'FTY', 'NATIVE', 'Halal', 'H1')").run();
+    await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, deciding_check, created_at)
+      VALUES ('CKD-1', 'SCCF-0998', '1.0', 'Halal', 'H1', 'High', 'First', 'NATIVE-5', '2026-12-19')`).run();
+    expect(await (await desk("/desk/queue")).text()).toMatch(/The button approves: [^<]*FTY/);
+    await db.prepare("INSERT INTO draft_checks (ruling_id, asset_id, verdict, summary, problems, opened, at) VALUES ('CKD-1', 'SCCF-0998', 'attention', 'Two sources disagree.', ?, '[]', '2026-12-20T01:00:00Z')")
+      .bind(JSON.stringify([{ where: "NATIVE-2", problem: "The site and the docs disagree." }])).run();
+    const html = await (await desk("/desk/queue")).text();
+    expect(html).toContain("The Checker found a problem");
+    expect(html).not.toMatch(/The button approves: [^<]*FTY/);
+    await desk("/desk/approve-matching", form({}));
+    expect(await isPublic(db, "CKD-1")).toBe(false);
+    const page = await (await desk("/desk/rulings/CKD-1")).text();
+    expect(page).toContain("Two sources disagree.");
+    expect(page).toContain("The site and the docs disagree.");
+  });
+});

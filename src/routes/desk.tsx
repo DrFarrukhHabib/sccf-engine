@@ -41,12 +41,22 @@ const PUBLISHED = (col: string) => `(SELECT p.${col} FROM rulings p JOIN signatu
 const PUBLISHED_COLS = `${PUBLISHED("status")} AS pub_status, ${PUBLISHED("code")} AS pub_code`;
 /**
  * Drafts the Scholar may approve in one click: same status and code as the old system, High confidence, not marked
- * for the Scholar by the engine, no open question, no answer waiting, and no published ruling that says otherwise.
+ * for the Scholar by the engine, no open question, no answer waiting, no published ruling that says
+ * otherwise, and no problem found by the Checker.
  */
 const MATCHING = `${OPEN} AND r.confidence = 'High' AND a.old_status = r.status AND a.old_code = r.code AND r.send_to_scholar = 0 AND ${UNANSWERED} = 0
   AND NOT EXISTS (SELECT 1 FROM questions q WHERE ${PENDING_WHERE})
+  AND NOT EXISTS (SELECT 1 FROM draft_checks d WHERE d.ruling_id = r.id AND d.verdict != 'passed')
   AND COALESCE(${PUBLISHED("status")}, r.status) = r.status AND COALESCE(${PUBLISHED("code")}, r.code) = r.code`;
-const OPEN_QUESTIONS = `SELECT q.id, q.asset_id, a.name AS asset_name, q.question, q.context, q.options_json AS options
+/** The Checker's verdict on a draft, for the desk. */
+const CHECK_COLS = `(SELECT d.verdict FROM draft_checks d WHERE d.ruling_id = r.id) AS check_verdict,
+  (SELECT d.summary FROM draft_checks d WHERE d.ruling_id = r.id) AS check_summary, (SELECT d.problems FROM draft_checks d WHERE d.ruling_id = r.id) AS check_problems,
+  (SELECT d.at FROM draft_checks d WHERE d.ruling_id = r.id) AS check_at`;
+/** An open question shows the Checker's concern about the token's current draft, so he sees it before he answers. */
+const OPEN_QUESTIONS = `SELECT q.id, q.asset_id, a.name AS asset_name, q.question, q.context, q.options_json AS options,
+    (SELECT d.summary FROM draft_checks d WHERE d.asset_id = q.asset_id AND d.verdict = 'attention'
+       AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = d.ruling_id) AND NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = d.ruling_id)
+     ORDER BY d.at DESC LIMIT 1) AS check_summary
   FROM questions q LEFT JOIN assets a ON a.id = q.asset_id WHERE q.answer IS NULL`;
 
 export function createDesk(opts: DeskOptions = {}) {
@@ -66,7 +76,7 @@ export function createDesk(opts: DeskOptions = {}) {
   desk.get("/queue", async (c) => {
     const db = c.env.DB;
     const drafts = await db.prepare(
-      `SELECT r.*, a.name, a.ticker, a.old_status, a.old_code, ${UNANSWERED} AS open_questions, ${PENDING_COLS}, ${PUBLISHED_COLS}
+      `SELECT r.*, a.name, a.ticker, a.old_status, a.old_code, ${UNANSWERED} AS open_questions, ${PENDING_COLS}, ${PUBLISHED_COLS}, ${CHECK_COLS}
        FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${OPEN} ORDER BY r.send_to_scholar DESC, r.created_at`,
     ).all<Record<string, any>>();
     const returned = await db.prepare(
@@ -113,7 +123,7 @@ export function createDesk(opts: DeskOptions = {}) {
   });
 
   const load = async (db: D1Database, id: string) =>
-    db.prepare(`SELECT r.*, a.name, a.ticker, a.coingecko_id, a.cmc_id, a.class AS asset_class, a.old_status, a.old_code, a.earlier_status, ${PENDING_COLS}, ${PUBLISHED_COLS}
+    db.prepare(`SELECT r.*, a.name, a.ticker, a.coingecko_id, a.cmc_id, a.class AS asset_class, a.old_status, a.old_code, a.earlier_status, ${PENDING_COLS}, ${PUBLISHED_COLS}, ${CHECK_COLS}
       FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE r.id = ?`).bind(id).first<Record<string, any>>();
   const checksOf = async (db: D1Database, id: string) =>
     (await db.prepare(
@@ -229,7 +239,7 @@ export function createDesk(opts: DeskOptions = {}) {
   desk.get("/questions", async (c) => {
     const { results } = await c.env.DB.prepare(
       `SELECT q.id, q.asset_id, a.name AS asset_name, q.question, q.context, q.options_json AS options, q.answer, q.answered_at, q.applied
-       FROM questions q LEFT JOIN assets a ON a.id = q.asset_id ORDER BY q.created_at`,
+       FROM questions q LEFT JOIN assets a ON a.id = q.asset_id WHERE q.question NOT LIKE 'Returned by the Checker%' ORDER BY q.created_at`,
     ).all<Record<string, any>>();
     return c.html(<QuestionsPage open={results.filter((q) => q.answer == null)} answered={results.filter((q) => q.answer != null)} />);
   });

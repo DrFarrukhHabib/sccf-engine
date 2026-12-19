@@ -5,7 +5,7 @@ export class Refused extends Error {}
 
 const now = () => new Date().toISOString();
 
-async function getRuling(db: D1Database, id: string): Promise<RulingRow> {
+export async function getRuling(db: D1Database, id: string): Promise<RulingRow> {
   const r = await db.prepare("SELECT * FROM rulings WHERE id = ?").bind(id).first<RulingRow>();
   if (!r) throw new Refused(`Ruling ${id} not found`);
   return r;
@@ -32,7 +32,7 @@ async function sign(db: D1Database, r: RulingRow, role: "approved" | "standing",
   ]);
 }
 
-async function assertOpen(db: D1Database, r: RulingRow) {
+export async function assertOpen(db: D1Database, r: RulingRow) {
   if (await hasSignature(db, r.id)) throw new Refused(`Ruling ${r.id} is already approved`);
   if (await wasReturned(db, r.id)) throw new Refused(`Ruling ${r.id} was returned; a new draft must replace it`);
   // A replaced draft must never be decided: approving it would publish it over the newer draft or ruling.
