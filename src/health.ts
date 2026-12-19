@@ -4,6 +4,8 @@
  * Each check is green, amber or red with one plain line of reason; the result is stored in job_runs (job = 'health').
  */
 import { REDRAFTS_SQL } from "./routes/analyst";
+import { copyQueue } from "./copies";
+import { linkQueue } from "./wraplinks";
 import { dubaiTime } from "./schedule";
 import { usageCheck, type Fetch } from "./usage";
 
@@ -114,7 +116,49 @@ export async function redraftCheck(db: D1Database, now: Date): Promise<Check> {
     reason: `${stuck.length} returned or reopened ${stuck.length === 1 ? "token has" : "tokens have"} waited over ${level === "red" ? STUCK_RED_DAYS : STUCK_AMBER_DAYS} days with no new draft: ${shown}.` };
 }
 
-/** Runs every check. Uses about 7 database queries and one call to Cloudflare's analytics service. */
+/** When the copies and wrapped-token lists first reached the AI Analyst: waiting is never counted from before it. */
+export const LISTS_OPENED = "2026-12-18T22:00:00Z";
+
+/**
+ * The AI Analyst's side lists (copies and wrapped tokens). It can run every night and still skip one of them, as it did
+ * in December 2026, so each list that holds work must move: amber after 2 days without progress, red after 4.
+ */
+export async function listsCheck(db: D1Database, now: Date): Promise<Check> {
+  const base = { id: "lists", label: "Copies and wrapped tokens" };
+  const copies = await copyQueue(db, 1);
+  const links = await linkQueue(db);
+  const last = (await db.prepare(
+    "SELECT (SELECT MAX(created_at) FROM copy_checks) AS checked, (SELECT MAX(at) FROM copy_surveys) AS surveyed, (SELECT MAX(at) FROM wrap_link_proposals) AS proposed, (SELECT MAX(at) FROM wrap_link_decisions WHERE decision = 'rejected') AS rejected",
+  ).first<{ checked: string | null; surveyed: string | null; proposed: string | null; rejected: string | null }>())!;
+  // Only copies whose original has an approved ruling can be submitted.
+  const ruled = new Set((await db.prepare(
+    `SELECT DISTINCT UPPER(a.ticker) AS t FROM assets a JOIN rulings r ON r.asset_id = a.id JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved', 'standing')
+     WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')`,
+  ).all<{ t: string }>()).results.map((r) => r.t));
+  // A wrapped token waits from its approval, or from the Scholar's rejection of its last link.
+  const waitingFrom = links.unlinked.length ? (await db.prepare(
+    `SELECT MIN(at) AS at FROM (SELECT r.asset_id, MAX(s.at) AS at FROM rulings r JOIN signatures s ON s.ruling_id = r.id
+     WHERE r.asset_id IN (SELECT value FROM json_each(?)) GROUP BY r.asset_id)`,
+  ).bind(JSON.stringify(links.unlinked.map((u) => u.assetId))).first<{ at: string | null }>())?.at ?? null : null;
+  const latest = (...d: (string | null | undefined)[]) => d.reduce<string>((m, x) => (x && Date.parse(x) > Date.parse(m) ? x : m), LISTS_OPENED);
+  const oldest = (d: (string | null | undefined)[]) => d.filter((x): x is string => !!x).sort()[0];
+  const priority = copies.priority.filter((p) => ruled.has(p.originalTicker));
+  const lists = [
+    { n: copies.returned.length, what: "copies you returned", since: latest(oldest(copies.returned.map((r) => r.returnedAt as string))) },
+    { n: priority.length, what: "copies you asked for first", since: latest(last.checked) },
+    { n: copies.survey.length, what: "Halal tokens whose copies have not been looked for", since: latest(last.surveyed, last.checked), many: true },
+    { n: links.unlinked.length, what: "wrapped tokens not linked to their original", since: latest(last.proposed, last.rejected, waitingFrom) },
+    { n: links.followOriginal.length, what: "wrapped tokens whose original's ruling changed", since: latest(oldest(links.followOriginal.map((f) => f.originalChangedAt))) },
+  ].filter((l) => l.n > 0);
+  const days = (l: { since: string }) => hoursSince(l.since, now) / 24;
+  const stuck = lists.filter((l) => days(l) > STUCK_AMBER_DAYS);
+  const name = (l: { n: number; what: string; many?: boolean }) => (l.many ? l.what : `${l.what} (${l.n})`);
+  if (!stuck.length) return { ...base, level: "green", reason: lists.length ? `In progress: ${lists.map(name).join("; ")}.` : "Nothing waiting." };
+  const level: Level = stuck.some((l) => days(l) > STUCK_RED_DAYS) ? "red" : "amber";
+  return { ...base, level, reason: `The AI Analyst has made no progress for over ${level === "red" ? STUCK_RED_DAYS : STUCK_AMBER_DAYS} days on: ${stuck.map(name).join("; ")}.` };
+}
+
+/** Runs every check. Uses about 20 database queries and one call to Cloudflare's analytics service. */
 export async function runHealth(env: HealthEnv, now = new Date(), deps: { fetch?: Fetch } = {}): Promise<Health> {
   const { results: runs } = await env.DB.prepare(
     "SELECT id, started_at, finished_at, ok, report FROM job_runs WHERE job = 'daily' ORDER BY id DESC LIMIT 10",
@@ -128,6 +172,7 @@ export async function runHealth(env: HealthEnv, now = new Date(), deps: { fetch?
     await settle("backup", "Nightly backup", () => backupCheck(runs, env.BACKUPS, now)),
     await settle("ranking", "Market ranking", () => rankingCheck(env.DB, now)),
     await settle("redrafts", "Returned tokens", () => redraftCheck(env.DB, now)),
+    await settle("lists", "Copies and wrapped tokens", () => listsCheck(env.DB, now)),
     await settle("usage", "Database usage", () => usageCheck(env, now, deps.fetch)),
   ];
   return { level: worst(checks.map((c) => c.level)), checkedAt: now.toISOString(), checks };

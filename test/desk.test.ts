@@ -589,7 +589,7 @@ describe("section 3 shows which drafts one click approves", () => {
     await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, deciding_check, created_at)
       VALUES ('MK-2', 'SCCF-0994', '1.0', 'Halal', 'H1', 'Medium', 'First', 'NATIVE-5', '2026-12-09')`).run();
     const html = await (await desk("/desk/queue")).text();
-    const sec = html.slice(html.indexOf("Drafts that match the old system"));
+    const sec = html.slice(html.indexOf("Drafts that match the earlier ruling"));
     expect(sec).toMatch(/<tr[^>]*data-eligible="1"[^>]*>(?:(?!<\/tr>)[\s\S])*Marked Coin \(MKD\)/);
     expect(sec).not.toMatch(/<tr[^>]*data-eligible="1"[^>]*>(?:(?!<\/tr>)[\s\S])*Plain Coin \(PLN\)/);
     expect(sec).toContain("In one-click approval");

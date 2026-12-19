@@ -34,12 +34,18 @@ const PENDING_WHERE = `q.answer IS NOT NULL AND q.applied = 0
   AND (q.ruling_id = r.id OR (q.ruling_id IS NULL AND q.asset_id = r.asset_id)) AND q.answered_at > r.created_at`;
 const PENDING_COLS = `(SELECT q.answered_at FROM questions q WHERE ${PENDING_WHERE} ORDER BY q.answered_at DESC LIMIT 1) AS pending_at,
   (SELECT q.answer FROM questions q WHERE ${PENDING_WHERE} ORDER BY q.answered_at DESC LIMIT 1) AS pending_answer`;
+/** The token's published ruling (the one an open draft would replace): its newest approved ruling that was not withdrawn. */
+const PUBLISHED = (col: string) => `(SELECT p.${col} FROM rulings p JOIN signatures ps ON ps.ruling_id = p.id AND ps.role IN ('approved','standing')
+  WHERE p.asset_id = r.asset_id AND p.id != r.id AND NOT EXISTS (SELECT 1 FROM events pe WHERE pe.ruling_id = p.id AND pe.type = 'Return')
+  ORDER BY ps.at DESC LIMIT 1)`;
+const PUBLISHED_COLS = `${PUBLISHED("status")} AS pub_status, ${PUBLISHED("code")} AS pub_code`;
 /**
  * Drafts the Scholar may approve in one click: same status and code as the old system, High confidence, not marked
- * for the Scholar by the engine, no open question, no answer waiting.
+ * for the Scholar by the engine, no open question, no answer waiting, and no published ruling that says otherwise.
  */
 const MATCHING = `${OPEN} AND r.confidence = 'High' AND a.old_status = r.status AND a.old_code = r.code AND r.send_to_scholar = 0 AND ${UNANSWERED} = 0
-  AND NOT EXISTS (SELECT 1 FROM questions q WHERE ${PENDING_WHERE})`;
+  AND NOT EXISTS (SELECT 1 FROM questions q WHERE ${PENDING_WHERE})
+  AND COALESCE(${PUBLISHED("status")}, r.status) = r.status AND COALESCE(${PUBLISHED("code")}, r.code) = r.code`;
 const OPEN_QUESTIONS = `SELECT q.id, q.asset_id, a.name AS asset_name, q.question, q.context, q.options_json AS options
   FROM questions q LEFT JOIN assets a ON a.id = q.asset_id WHERE q.answer IS NULL`;
 
@@ -60,7 +66,7 @@ export function createDesk(opts: DeskOptions = {}) {
   desk.get("/queue", async (c) => {
     const db = c.env.DB;
     const drafts = await db.prepare(
-      `SELECT r.*, a.name, a.ticker, a.old_status, a.old_code, ${UNANSWERED} AS open_questions, ${PENDING_COLS}
+      `SELECT r.*, a.name, a.ticker, a.old_status, a.old_code, ${UNANSWERED} AS open_questions, ${PENDING_COLS}, ${PUBLISHED_COLS}
        FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${OPEN} ORDER BY r.send_to_scholar DESC, r.created_at`,
     ).all<Record<string, any>>();
     const returned = await db.prepare(
@@ -107,7 +113,7 @@ export function createDesk(opts: DeskOptions = {}) {
   });
 
   const load = async (db: D1Database, id: string) =>
-    db.prepare(`SELECT r.*, a.name, a.ticker, a.coingecko_id, a.cmc_id, a.class AS asset_class, a.old_status, a.old_code, a.earlier_status, ${PENDING_COLS}
+    db.prepare(`SELECT r.*, a.name, a.ticker, a.coingecko_id, a.cmc_id, a.class AS asset_class, a.old_status, a.old_code, a.earlier_status, ${PENDING_COLS}, ${PUBLISHED_COLS}
       FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE r.id = ?`).bind(id).first<Record<string, any>>();
   const checksOf = async (db: D1Database, id: string) =>
     (await db.prepare(
@@ -125,6 +131,8 @@ export function createDesk(opts: DeskOptions = {}) {
     // An open draft is compared with the token's published ruling, which is what approving it would replace;
     // otherwise (no published ruling, or a ruling already decided) with the ruling it replaced.
     const open_ = !!(await db.prepare(`SELECT 1 FROM rulings r WHERE r.id = ? AND ${OPEN}`).bind(r.id).first());
+    // A ruling already decided keeps its comparison with the old system.
+    if (!open_) r.pub_status = r.pub_code = null;
     const published = open_ ? await db.prepare(
       `SELECT r.id FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved','standing')
        WHERE r.asset_id = ? AND r.id != ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')

@@ -15,7 +15,7 @@ const call = (path: string) => app.request(path, { headers: { "X-API-Key": KEY }
 const ZERO_OK = { "ZERO-1": "yes", "ZERO-2": "no", "ZERO-3": "no", "ZERO-4": "no" };
 const BRIEF = {
   project: "A regulated issuer offers tokens that each represent one share it holds for the holder.",
-  token: "Each token is a claim to one share held in custody for the holder; it pays the dividends through.",
+  token: "Each EXMx token is a claim to one share held in custody for the holder; it pays the dividends through.",
   findings: ["The custodian holds the shares in the holder's name.", "The company itself is a technology business."],
   uncertain: [], reasoning: "No check in the tokenized share table found a concern, so the result is Check the company.",
 };

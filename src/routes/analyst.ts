@@ -11,6 +11,7 @@ import { backfillList } from "../backfill";
 import { weeklyReport } from "../report";
 import { fastLane, MATCHES, RANKS } from "../waves";
 import { linkQueue, proposeLink } from "../wraplinks";
+import { namesToken, wrongToken } from "../identity";
 import { Conflict, copyQueue, linkOwnAsset, recordSurvey, submitCopyCheck, validateCopy, type CopySubmission } from "../copies";
 
 const BATCH = 15;
@@ -215,7 +216,7 @@ async function qualityFloor(db: D1Database, assetId: string, answers: Record<str
 analyst.post("/drafts", async (c) => {
   const db = c.env.DB;
   const b = await c.req.json<DraftBody>();
-  const asset = await db.prepare("SELECT id, class FROM assets WHERE id = ?").bind(b.assetId).first<{ id: string; class: string }>();
+  const asset = await db.prepare("SELECT id, name, ticker, class FROM assets WHERE id = ?").bind(b.assetId).first<{ id: string; name: string; ticker: string; class: string }>();
   if (!asset) return c.json(fail(`Unknown asset ${b.assetId}`), 422);
   // Clear refusals instead of database errors for malformed input.
   if (typeof b.section !== "string" || !b.section.trim()) return c.json(fail("section is required: the catalog table that rules the token"), 422);
@@ -334,6 +335,9 @@ analyst.post("/drafts", async (c) => {
   if (b.feature) Object.assign(answered, b.feature.answers);
   const briefingIssue = briefingProblem(b.briefing);
   if (briefingIssue) return c.json(fail(briefingIssue), 422);
+  // The review must be about the token it is filed under.
+  if (!namesToken(asset, [b.briefing!.project, b.briefing!.token, b.briefing!.reasoning, ...(b.briefing!.findings ?? []), b.publicFields.what, b.evidence?.["ZERO-1"]?.evidence]))
+    return c.json(fail(wrongToken(b.assetId, asset, "draft")), 422);
   const floor = await qualityFloor(db, b.assetId, answered, b.evidence ?? {});
   if (floor) return c.json(fail(floor), 422);
 
@@ -455,6 +459,11 @@ analyst.post("/questions", async (c) => {
   if (b.options && (options.length < 2 || options.length > 5)) return c.json(fail("Give 2 to 5 options, or none"), 422);
   const problem = await unknownRefs(c.env.DB, b.assetId, b.rulingId, false);
   if (problem) return c.json(fail(problem), 422);
+  // A question filed under the wrong token would have the Scholar's answer applied to that token.
+  if (b.assetId) {
+    const a = (await c.env.DB.prepare("SELECT name, ticker FROM assets WHERE id = ?").bind(b.assetId).first<{ name: string; ticker: string }>())!;
+    if (!namesToken(a, [question, about, ...facts.map((f) => f.text), ...options])) return c.json(fail(wrongToken(b.assetId, a, "question")), 422);
+  }
   const id = crypto.randomUUID();
   await c.env.DB.prepare("INSERT INTO questions (id, asset_id, ruling_id, question, context, options_json) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(id, b.assetId ?? null, b.rulingId ?? null, question, JSON.stringify({ about, facts, notFound }), options.length ? JSON.stringify(options) : null)

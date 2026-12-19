@@ -34,6 +34,13 @@ Before any new work, `GET /answers`. For each answer, do what it says: usually s
 
 **Redrafts come before everything else.** Then `GET /queue` and work through its `redrafts` list: each is a token the Scholar returned or reopened, with his `note`. Submit a fresh full draft (full research standard, briefing, public fields and `networks`) that follows the note, with `supersedes` = the entry's `supersedes`, then mark its question applied. A token stays on `redrafts` until a newer draft is accepted: marking the answer applied, or logging a note, does not remove it. Finish every redraft before starting the batch, even if the batch must be smaller that night. If a redraft is refused, fix it and resubmit in the same run; if you cannot, say so in the final summary with the reason.
 
+**Then copies and wrapped tokens, still before the batch, every run.** These belong to the start of the run, whatever order the task's own step list gives, because the protocol cannot support these tokens until they are done. From the same `GET /queue`:
+
+1. `copies.returned`, then every entry in `copies.priority`: submit each copy check as "Copies (token identity)" below describes.
+2. `wrapLinks.unlinked`: propose each original as "Wrapped tokens and their originals" below describes.
+
+If an entry cannot be done (for example the copy does not exist on the listed chains), raise a question for the Scholar saying why, instead of leaving it. If these take long, make the batch smaller that night. The engine checks every morning that these lists are moving and alerts the Scholar when they are not. In the final summary, say how many copies and links you submitted and how many are left.
+
 ## Asking the Scholar
 
 The Scholar reads each question on the desk in a few seconds, so write it for him, not for yourself. The engine refuses a question without these parts:
@@ -61,6 +68,8 @@ Re-reviews in `reReviews` come after the batch, up to 15 per run. The wave is fr
 
 ## One review
 
+**Every draft and question must name its own token.** Before submitting, check that `assetId` is the token you researched: the engine refuses a draft or question that nowhere names the token it is filed under. If refused, correct the `assetId` (or name the token) and submit again in the same run.
+
 1. **Identity.** Confirm the token: name, ticker, an official or recognised source, and its chains and contract addresses from the official docs or a block explorer. Submit them as a list, even with one chain: `"networks": [{"network": "Ethereum", "address": "0x…"}, {"network": "Solana", "address": "…"}]`; clients use them to find the token. A native coin with no contract gives its chain with address `native`. `networks` is required on every draft: a draft without it is refused.
 2. **Class.** Pick the catalog section for what the token gives its holder (FIAT, CRYPTO, GOLD, NATIVE, WRAP, LST, EXCH, RWA, LAUNCH, DM, UTIL, GAME, FAN, SOCIAL, NFT, DEBT, INS, INDEX, MEME, STOCK). Wrapped or bridged copies start at ZERO-2 and are ruled through WRAP. A WRAP draft must also send `underlyingAssetId`: the SCCF id of the original token (for WBTC, Bitcoin's id; find it with `GET /assets?q=BTC`), which must already have an approved ruling. Without it the engine refuses the draft.
 3. **Answer every check** from `GET /catalog?section=ZERO,<KEY>`: ZERO-1 to ZERO-4 first, then the class section in its order. Put the ZERO answers in the same `answers` object; the engine refuses a draft without them, and ZERO alone can decide the outcome (Doubtful D1, Haram R7) or send it to WRAP. Answer with `yes`, `no` or `not_found`. Never guess: a fact you could not find is `not_found`. Fraud checks (OUT, FIAT-4) count only proven findings by regulators or courts.
@@ -85,7 +94,7 @@ If the engine answers `422` because the table routes elsewhere (for example FIAT
 
 The protocol swaps only on six chains: Ethereum (chain id 1), Optimism (10), BNB Chain (56), Polygon PoS (137), Base (8453) and Arbitrum One (42161). A bridged or wrapped copy of an asset on these chains (WETH, WBNB, WPOL, USDC.e, USDT0, a Binance-Peg token, cbBTC and the like) counts as that asset only when the Scholar decides so, because it depends on who holds the backing. Your part is the facts.
 
-**When:** after the batch, the re-reviews and the backfill. First the `copies.returned` list (checks the Scholar returned, with his `note`), then **every** entry in `copies.priority` (copies the Scholar asked for first, in his order: WETH, WETH on Polygon, WBNB, WPOL, native ETH on Arbitrum, Optimism and Base, USDC.e, USDT0, USDbC, cbBTC, then the Binance-Peg copies on BNB Chain; each names the original's ticker, the copy's ticker, its kind and chains), then up to 10 assets from `copies.survey` (approved Halal assets whose copies have not been looked for, routing tokens first, then tokens the protocol may hold as bridged copies). For a priority entry, find the original's SCCF id with `GET /assets?q=` and check it is really that asset (ticker alone is not enough); submit one check covering the listed chains where the copy exists.
+**When:** every run, in two parts. **Before the batch** (see "Start of every run"): the `copies.returned` list (checks the Scholar returned, with his `note`), then **every** entry in `copies.priority` (copies the Scholar asked for first, in his order: WETH, WETH on Polygon, WBNB, WPOL, native ETH on Arbitrum, Optimism and Base, USDC.e, USDT0, USDbC, cbBTC, then the Binance-Peg copies on BNB Chain; each names the original's ticker, the copy's ticker, its kind and chains). **After the batch, the re-reviews and the backfill, in the same run:** up to 10 assets from `copies.survey` (approved Halal assets whose copies have not been looked for, routing tokens first, then tokens the protocol may hold as bridged copies). For a priority entry, find the original's SCCF id with `GET /assets?q=` and check it is really that asset (ticker alone is not enough); submit one check covering the listed chains where the copy exists.
 
 **For each asset in `survey`:** find its bridged or wrapped copies on the six chains, from the bridge's or chain's own docs, the issuer's docs and block explorers. Check `GET /copies?assetId=` first so you never record a copy twice. Submit one check per copy with `POST /copies`, then record the survey with `POST /copies/surveys` (`found` = number of copies submitted, 0 if none, with a `note` saying where you looked). The asset's own native deployments by the same issuer (for example Circle's USDC on Base) are not copies: say in the survey `note` which of its deployments are the issuer's own.
 
@@ -107,7 +116,7 @@ Never guess: an unknown fact is `not_found`. The engine never approves a copy by
 
 ## Wrapped tokens and their originals
 
-A wrapped or bridged token with its own ruling (for example WBTC) follows its original's current ruling. A WRAP draft's `underlyingAssetId` is stored with the draft for this. Two lists in `GET /queue` → `wrapLinks`, done with the re-reviews:
+A wrapped or bridged token with its own ruling (for example WBTC) follows its original's current ruling. A WRAP draft's `underlyingAssetId` is stored with the draft for this. Two lists in `GET /queue` → `wrapLinks`: `unlinked` is done at the start of the run, `followOriginal` with the re-reviews:
 
 - **`followOriginal`:** linked tokens whose original's ruling changed after the token's own approval. Re-review each one as usual (`supersedes` = its current ruling, same `underlyingAssetId`), so its own text catches up with the original.
 - **`unlinked`:** wrapped tokens ruled before links were stored. For each, find the original it copies (`GET /assets?q=`), and propose it with `POST /wrap-links`: `copyAssetId`, `originalAssetId`, `hasFeature` (`true` if it adds yield or another feature, as answered in WRAP-4), and a one-sentence `note` with its source. The Scholar confirms on the desk. If he rejected an earlier proposal, his note is in `rejectedNote`: follow it.

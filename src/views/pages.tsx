@@ -19,11 +19,16 @@ const optionsOf = (json: string | null): string[] => {
   try { return json ? (JSON.parse(json) as string[]) : []; } catch { return []; }
 };
 
-/** "Same as before" or "Changed: Halal → Haram", against the old system's status. */
-export const Comparison = ({ r }: { r: Row }) =>
-  !r.old_status ? <span class="muted">New: no earlier status</span>
-    : r.old_status === r.status ? <span class="same">✓ Same as before</span>
-    : <span class="changed">Changed: {r.old_status} → {r.status}</span>;
+/** What a draft is compared with: the token's published ruling, or the old system's status when nothing is published yet. */
+const baseStatus = (r: Row): string | null => r.pub_status ?? r.old_status ?? null;
+
+/** "Same as before" or "Changed: Halal → Haram". A change to a published ruling says so, because approving it changes what clients see. */
+export const Comparison = ({ r }: { r: Row }) => {
+  const base = baseStatus(r);
+  return !base ? <span class="muted">New: no earlier status</span>
+    : base === r.status ? <span class="same">✓ Same as before</span>
+    : <span class="changed">{r.pub_status ? "Changes the published ruling" : "Changed"}: {base} → {r.status}</span>;
+};
 
 /** One open question: its options as buttons that fill the answer box, an Other choice, and Save. */
 /** A question's background: structured (what it is, facts found, not found) or older plain text kept line by line. */
@@ -84,7 +89,8 @@ const CONFIDENCE_RANK: Record<string, string> = { High: "1", Medium: "2", Low: "
 
 /** In the one-click "Approve these" set: same status as the old system (the table's rows), High confidence, no open question. */
 /** Must agree with MATCHING in routes/desk.tsx: what the green button approves. */
-const oneClick = (r: Row) => r.confidence === "High" && !(r.open_questions > 0) && !r.send_to_scholar && r.old_code === r.code;
+const oneClick = (r: Row) => r.confidence === "High" && !(r.open_questions > 0) && !r.send_to_scholar
+  && r.old_status === r.status && r.old_code === r.code && (!r.pub_status || (r.pub_status === r.status && r.pub_code === r.code));
 
 const DraftTable = ({ rows, approve = false, back = "/desk/queue" }: { rows: Row[]; approve?: boolean; back?: string }) => (
   <table class="sortable">
@@ -194,9 +200,9 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible: _el
 }) => {
   const waiting = drafts.filter((r) => r.pending_at);
   const ready = drafts.filter((r) => !r.pending_at);
-  const changed = ready.filter((r) => r.old_status !== r.status);
+  const changed = ready.filter((r) => baseStatus(r) !== r.status);
   // The one-click set first, so what the green button approves sits together at the top.
-  const same = ready.filter((r) => r.old_status === r.status).sort((a, b) => Number(oneClick(b)) - Number(oneClick(a)));
+  const same = ready.filter((r) => baseStatus(r) === r.status).sort((a, b) => Number(oneClick(b)) - Number(oneClick(a)));
   const marked = same.filter(oneClick);
   return (
     <Layout title="To do" active="/desk/queue">
@@ -220,7 +226,7 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible: _el
         {changed.length === 0 ? <p class="empty">Nothing here.</p> : <DraftTable rows={changed} back="/desk/queue#changed" />}
       </Section>
 
-      <Section id="matching" cls="s-ok" num="3" title="Drafts that match the old system" count={same.length}>
+      <Section id="matching" cls="s-ok" num="3" title="Drafts that match the earlier ruling" count={same.length}>
         {same.length === 0 ? <p class="empty">Nothing here.</p> : (
           <>
             <form method="post" action="/desk/approve-matching" class="card oneclick">
@@ -296,7 +302,9 @@ const InShort = ({ r, checks, decidingText }: { r: Row; checks: Row[]; decidingT
     : answer === "not_found"
       ? `because the AI Analyst could not find the facts for ${r.deciding_check}${q}`
       : `because the AI Analyst answered ${answer === "no" ? "No" : "Yes"} to ${r.deciding_check}${q}`;
-  const old = r.old_status
+  const old = r.pub_status
+    ? `The published ruling is ${resultPhrase(r.pub_status, r.pub_code)}, so the result ${r.pub_status === r.status ? "is the same" : "has changed"}.`
+    : r.old_status
     ? `The old system said ${resultPhrase(r.old_status, r.old_code)}, so the result ${r.old_status === r.status ? "is the same" : "has changed"}.`
     : "The old system had no status for this token.";
   return (
@@ -335,7 +343,7 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
 
     <Section cls="s-main" title="Result">
       <div class="hero">
-        <div><span class="muted">Old system</span><br /><Status status={r.old_status} code={r.old_code} big /></div>
+        <div><span class="muted">{r.pub_status ? "Published now" : "Old system"}</span><br /><Status status={r.pub_status ?? r.old_status} code={r.pub_status ? r.pub_code : r.old_code} big /></div>
         <span class="arrow">→</span>
         <div><span class="muted">New draft</span><br /><Status status={r.status} code={r.code} big /></div>
         <div style="margin-left:auto"><Comparison r={r} /></div>
