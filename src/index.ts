@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { analyst } from "./routes/analyst";
+import { checker } from "./routes/checker";
 import { createDesk } from "./routes/desk";
 import { api } from "./routes/api";
 import { runDaily } from "./jobs/daily";
@@ -39,6 +40,7 @@ app.get("/health/status", async (c) => {
   return c.json(publicStatus(await recentHealth(c.env.DB)));
 });
 app.route("/analyst", analyst);
+app.route("/checker", checker);
 app.route("/desk", createDesk());
 app.route("/v1", api);
 export default {

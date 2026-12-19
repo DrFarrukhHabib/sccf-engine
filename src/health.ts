@@ -5,6 +5,7 @@
  */
 import { REDRAFTS_SQL } from "./routes/analyst";
 import { copyQueue } from "./copies";
+import { uncheckedCount } from "./review/checker";
 import { linkQueue } from "./wraplinks";
 import { dubaiTime } from "./schedule";
 import { usageCheck, type Fetch } from "./usage";
@@ -158,6 +159,22 @@ export async function listsCheck(db: D1Database, now: Date): Promise<Check> {
   return { ...base, level, reason: `The AI Analyst has made no progress for over ${level === "red" ? STUCK_RED_DAYS : STUCK_AMBER_DAYS} days on: ${stuck.map(name).join("; ")}.` };
 }
 
+/** When the Checker started: waiting is never counted from before it. */
+export const CHECKER_OPENED = "2026-12-20T00:00:00Z";
+
+/** The Checker must look at every waiting draft: amber when one has waited over 2 days, red over 4. */
+export async function checkerCheck(db: D1Database, now: Date): Promise<Check> {
+  const base = { id: "draftcheck", label: "Checker" };
+  const { n, oldest } = await uncheckedCount(db);
+  if (!n || !oldest) return { ...base, level: "green", reason: "Every waiting draft has been checked." };
+  const from = Date.parse(oldest) > Date.parse(CHECKER_OPENED) ? oldest : CHECKER_OPENED;
+  const days = hoursSince(from, now) / 24;
+  const drafts = `${n} ${n === 1 ? "draft" : "drafts"}`;
+  if (days <= STUCK_AMBER_DAYS) return { ...base, level: "green", reason: `${drafts} waiting to be checked, none for more than 2 days.` };
+  const level: Level = days > STUCK_RED_DAYS ? "red" : "amber";
+  return { ...base, level, reason: `${drafts} not checked yet, the oldest for over ${level === "red" ? STUCK_RED_DAYS : STUCK_AMBER_DAYS} days.` };
+}
+
 /** Runs every check. Uses about 20 database queries and one call to Cloudflare's analytics service. */
 export async function runHealth(env: HealthEnv, now = new Date(), deps: { fetch?: Fetch } = {}): Promise<Health> {
   const { results: runs } = await env.DB.prepare(
@@ -173,6 +190,7 @@ export async function runHealth(env: HealthEnv, now = new Date(), deps: { fetch?
     await settle("ranking", "Market ranking", () => rankingCheck(env.DB, now)),
     await settle("redrafts", "Returned tokens", () => redraftCheck(env.DB, now)),
     await settle("lists", "Copies and wrapped tokens", () => listsCheck(env.DB, now)),
+    await settle("draftcheck", "Checker", () => checkerCheck(env.DB, now)),
     await settle("usage", "Database usage", () => usageCheck(env, now, deps.fetch)),
   ];
   return { level: worst(checks.map((c) => c.level)), checkedAt: now.toISOString(), checks };
