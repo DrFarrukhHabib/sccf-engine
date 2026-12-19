@@ -76,6 +76,26 @@ describe("the data check", () => {
   });
 });
 
+describe("what is not a problem", () => {
+  it("tokenized shares are compared within one issuer's programme, not by company", async () => {
+    await ruled("BS1", { name: "Acme Tokenized bStocks", cls: "STOCK", status: "Doubtful", code: "D1", answers: null });
+    await ruled("BS2", { name: "Globex Tokenized bStocks", cls: "STOCK", status: "Check the company", code: "S1", answers: null });
+    await ruled("XS1", { name: "Acme tokenized stock (xStock)", cls: "STOCK", status: "Haram", code: "R1", answers: null });
+    const f = (await found()).filter((x) => /BS1|XS1/.test(x) && x.startsWith("similar"));
+    expect(f).toEqual(["similar:BS1+BS2"]);
+  });
+  it("the same answers may carry different codes where the rulebook leaves the code to the business", async () => {
+    const a = { "ZERO-1": "yes", "ZERO-2": "no", "ZERO-3": "no", "ZERO-4": "no", "EXCH-1": "yes" };
+    await ruled("EXA", { cls: "EXCH", status: "Haram", code: "R1", answers: a });
+    await ruled("EXB", { cls: "EXCH", status: "Haram", code: "R2", answers: a });
+    expect((await found()).filter((x) => x.includes("EXA"))).toEqual([]);
+  });
+  it("Tether's own spelling counts as the name", async () => {
+    await ruled("USAX", { name: "USAT", ticker: "USAT", briefing: "USA₮ is Tether's coin for the American market." });
+    expect((await found()).filter((x) => x === "identity:USAX")).toEqual([]);
+  });
+});
+
 describe("the Scholar's decisions", () => {
   it("an accepted point does not come back; wrong-or-missing points are accepted one at a time only; no ruling changes", async () => {
     const before = await db.prepare("SELECT COUNT(*) AS n FROM signatures").first();
@@ -88,7 +108,7 @@ describe("the Scholar's decisions", () => {
     await decideQuality(db, { check: "unrecorded" }, "Shariah Scholar");
     const v = await qualityView(db);
     expect(v.open.some((f) => f.check === "unrecorded" || f.key === key)).toBe(false);
-    expect(v.accepted.length).toBe(3);
+    expect(v.accepted.length).toBe(6);
     expect(await db.prepare("SELECT COUNT(*) AS n FROM signatures").first()).toEqual(before);
   });
 

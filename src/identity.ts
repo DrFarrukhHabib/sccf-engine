@@ -11,7 +11,7 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const has = (text: string, term: string, flags = "iu") => new RegExp(`(^|[^\\p{L}\\p{N}])${esc(term)}($|[^\\p{L}\\p{N}])`, flags).test(text);
 
 export function namesToken(asset: { name: string; ticker: string }, texts: (string | null | undefined)[]): boolean {
-  const text = texts.filter(Boolean).join(" \n ");
+  const text = texts.filter(Boolean).join(" \n ").replace(/₮/g, "T"); // Tether writes USA₮ and USD₮
   const name = (asset.name ?? "").trim();
   const ticker = (asset.ticker ?? "").trim();
   // A short ticker is often an ordinary word (ONE, SKY, H), so it counts only in its own capitals.

@@ -19,7 +19,7 @@ export const CHECKS = {
   shared: { level: "fix", title: "Two tokens share one contract address", help: "One of them has the other's address, or the same token is registered twice." },
   ids: { level: "fix", title: "Two tokens share one CoinGecko or CoinMarketCap id", help: "Clients would confuse the two." },
   identity: { level: "look", title: "The review never names its own token", help: "It may be the review of another token." },
-  similar: { level: "look", title: "Similar tokens with different results", help: "Same class and a name in common, but different statuses. Often right; confirm that the difference is real." },
+  similar: { level: "look", title: "Similar tokens with different results", help: "A name in common, or for tokenized shares the same issuer's programme, but different statuses. Confirm that the difference is real." },
   answers: { level: "look", title: "Same answers, different results", help: "Two tokens of one class have exactly the same answers but not the same result." },
   ticker: { level: "look", title: "Several tokens with one ticker", help: "Usually different projects; confirm that no token is registered twice." },
   sources: { level: "look", title: "Thin sources", help: "The ruling rests on fewer than two web pages, or a \"yes\" answer cites none." },
@@ -155,10 +155,16 @@ function judge(cur: Cur[], answers: Ans[], nets: { ruling_id: string; network: s
   for (const [k, rs] of group((r) => r.cmc_id)) add("ids", rs, `CoinMarketCap id ${k}`);
   for (const [k, rs] of group((r) => r.ticker.toUpperCase())) add("ticker", rs, `Ticker ${k}.`);
   for (const [, rs] of group((r) => (r.structured && r.section && r.section !== "WRAP" && ansOf.has(r.id) ? `${r.section}|${ansOf.get(r.id)!.answers}` : null)))
-    if (differs(rs, (r) => `${r.status}${r.code}`)) add("answers", rs, "Their recorded answers are identical.");
+    // Where the rulebook leaves the code to the token's business (an exchange or a lender), different codes are expected.
+    if (differs(rs, (r) => (rederive(r.section!, ansOf.get(r.id)!.answers)?.code ? `${r.status}${r.code}` : r.status))) add("answers", rs, "Their recorded answers are identical.");
   const word = (r: Cur) => r.name.replace(/\(.*?\)/g, " ").split(/[^\p{L}\p{N}]+/u).find((w) => w.length >= 4 && !GENERIC.has(w.toLowerCase()))?.toLowerCase() ?? null;
-  for (const [k, rs] of group((r) => { const w = word(r); return w && `${r.cls}|${w}`; }))
+  for (const [k, rs] of group((r) => { if (r.cls === "STOCK") return null; const w = word(r); return w && `${r.cls}|${w}`; }))
     if (differs(rs, (r) => r.status)) add("similar", rs, `Class ${k.split("|")[0]}, both named "${k.split("|")[1]}".`);
+
+  // Tokenized shares: one issuer's programme has one legal structure, so its tokens should agree. The share itself does not
+  // matter here: NVIDIA shares from two issuers can rightly differ.
+  const programme = (r: Cur) => (r.cls !== "STOCK" ? null : /bstocks/i.test(r.name) ? "bStocks" : r.name.match(/\((ondo|xstock)\)/i)?.[1] ?? null);
+  for (const [k, rs] of group((r) => programme(r)?.toLowerCase() ?? null)) if (differs(rs, (r) => r.status)) add("similar", rs, `All from one programme: ${programme(rs[0]) ?? k}.`);
 
   // One entry per check and set of rulings (a token with two bad addresses is one entry).
   const merged = new Map<string, Finding>();
