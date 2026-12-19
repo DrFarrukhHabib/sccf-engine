@@ -154,6 +154,10 @@ Carried over from the old worker playbook at the 24 November 2026 switch-over. T
   - Gold tokens are one genus with the metal: equal weight, spot.
   - Unallocated gold or silver (a general entitlement) is Haram R1 (AAOIFI SS 57; provisional). Joint ownership of a specified pool is fine.
   - Metal that is lent, including market "gold leasing" for a fee, is R1. A true ijarah lease is permissible.
+- **Tokenized shares, bStocks programme** (decided 19 December 2026; replaces the earlier answer on QQQB):
+  - That the programme borrows its backing shares does not by itself make ownership unconfirmed. When the prospectus confirms that the shares are held for the holders, kept separate, and delivered or sold on exit, STOCK-3 is `no`, so the result is "Check the company" (S1) unless another row applies.
+  - Every other row still counts as usual: a derivative or leveraged product is Haram (SOXLB, R2), and a prohibited business or proven fraud keeps its own result.
+  - Mention the borrowed backing in the briefing's findings. Read the programme's prospectus even when the token's own final terms cannot be opened, and say which one you read.
 - **Wrapped tokens** take the underlying's ruling and code unless they add a feature such as yield (WBTC is H1).
 - **Staking:**
   - If depositors' assets are lent at interest, the token is R1 whatever the interest's share (autoETH precedent). This includes when the interest reaching holders is unconfirmed but the depositors' assets are lent (sfrxETH, decided 13 November 2026).
