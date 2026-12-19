@@ -571,7 +571,7 @@ describe("returned drafts show when they were returned and when the AI Analyst l
     expect((await desk("/desk/rulings/LT-1/return", form({ note: "Explain the games." }))).status).toBe(303);
     await db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('analyst_seen', '2026-12-09T22:15:00.000Z')").run();
     const html = await (await desk("/desk/queue")).text();
-    const ret = html.slice(html.indexOf("Returned, waiting for a new draft"));
+    const ret = html.slice(html.indexOf("Returned or reopened, waiting for a new draft"));
     expect(ret).toContain("Late Coin (LTE)");
     expect(ret).toMatch(/Returned<\/th>/);
     expect(ret).toContain("AI Analyst last checked in");
@@ -851,5 +851,28 @@ describe("the Checker on the desk", () => {
     const page = await (await desk("/desk/rulings/CKD-1")).text();
     expect(page).toContain("Two sources disagree.");
     expect(page).toContain("The site and the docs disagree.");
+  });
+});
+
+describe("withdrawn and reopened tokens on the desk", () => {
+  it("Approved shows only what clients are served; a reopened token is marked there and listed on To do", async () => {
+    for (const id of ["SCCF-0981", "SCCF-0982", "SCCF-0983"]) {
+      await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES (?, ?, ?, 'NATIVE')").bind(id, `Coin ${id}`, id.slice(-4)).run();
+      await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES (?, ?, '1.0', 'Halal', 'H1', '2026-12-01')").bind(`W-${id}`, id).run();
+      await approve(db, `W-${id}`, "Shariah Scholar");
+    }
+    // Two rulings approved at the same moment (as happened with Grass) are shown once.
+    await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES ('W-twin', 'SCCF-0983', '1.0', 'Halal', 'H1', '2026-12-01')").run();
+    await db.prepare("INSERT INTO signatures (ruling_id, role, by_whom, at) SELECT 'W-twin', 'approved', by_whom, at FROM signatures WHERE ruling_id = 'W-SCCF-0983'").run();
+    await desk("/desk/rulings/W-SCCF-0981/reopen", form({ note: "Contract replaced", action: "withdraw" }));
+    await desk("/desk/rulings/W-SCCF-0982/reopen", form({ note: "Check the website again", action: "keep" }));
+    const lib = await (await desk("/desk/library")).text();
+    expect(lib).not.toContain("Coin SCCF-0981");
+    expect(lib).toMatch(/Coin SCCF-0982[\s\S]{0,900}being redrafted/);
+    expect(lib.split("Coin SCCF-0983").length).toBe(2);
+    const todo = await (await desk("/desk/queue")).text();
+    const sec = todo.slice(todo.indexOf("Returned or reopened, waiting for a new draft"));
+    expect(sec).toContain("Coin SCCF-0981");
+    expect(sec).toContain("Check the website again (still public meanwhile)");
   });
 });

@@ -279,7 +279,7 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible: _el
         </Section>
       )}
 
-      <Section id="returned" cls="s-ret" title="Returned, waiting for a new draft" count={returned.length}>
+      <Section id="returned" cls="s-ret" title="Returned or reopened, waiting for a new draft" count={returned.length}>
         <p class="hint">
           The AI Analyst runs {ANALYST_SCHEDULE_TEXT} and redrafts these first. Next run: <b>{dubaiTime(nextAnalystRun())}</b> (Dubai time).
           {" "}AI Analyst last checked in: <b>{analystSeen ? dubaiTime(analystSeen) : "not yet recorded"}</b>.
@@ -718,7 +718,7 @@ export const LibraryPage = ({ rows }: { rows: Row[] }) => {
                   <td class="token" data-sort={String(r.name ?? "").toLowerCase()}><a href={`/desk/rulings/${r.ruling_id}`}>{r.name} ({r.ticker})</a><br /><span class="muted">{r.id}</span></td>
                   <td>{r.class}</td>
                   <td data-sort={resultKey(r.status, r.code)}><Status status={r.status} code={r.code} /></td>
-                  <td>{String(r.approved ?? "").slice(0, 10)}{r.approved_how === "standing" && <><br /><span class="muted" title="An unchanged re-review, confirmed under your standing approval">confirmed automatically</span></>}</td>
+                  <td>{String(r.approved ?? "").slice(0, 10)}{r.approved_how === "standing" && <><br /><span class="muted" title="An unchanged re-review, confirmed under your standing approval">confirmed automatically</span></>}{r.reopened ? <><br /><span class="flag" title="You sent it for redrafting; this ruling stays public until you approve the new one">being redrafted</span></> : null}</td>
                 </tr>
               ))}
             </tbody>

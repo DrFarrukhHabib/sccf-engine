@@ -83,7 +83,12 @@ export function createDesk(opts: DeskOptions = {}) {
     const returned = await db.prepare(
       `SELECT r.id, a.name, a.ticker, e.detail, e.at AS returned_at FROM rulings r JOIN assets a ON a.id = r.asset_id
        JOIN events e ON e.ruling_id = r.id AND e.type = 'Return'
-       WHERE NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = r.id) ORDER BY e.at`,
+       WHERE NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = r.id)
+       UNION ALL
+       SELECT r.id, a.name, a.ticker, q.answer || ' (still public meanwhile)', q.answered_at FROM questions q JOIN rulings r ON r.id = q.ruling_id JOIN assets a ON a.id = r.asset_id
+       WHERE q.question LIKE 'Reopened by the Scholar%' AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.asset_id = r.asset_id AND n.created_at > q.answered_at)
+         AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')
+       ORDER BY returned_at`,
     ).all();
     const questions = await db.prepare(`${OPEN_QUESTIONS} ORDER BY q.created_at`).all();
     const seenRow = await db.prepare("SELECT value FROM meta WHERE key = 'analyst_seen'").first<{ value: string }>();
@@ -271,11 +276,14 @@ export function createDesk(opts: DeskOptions = {}) {
 
   desk.get("/library", async (c) => {
     const { results } = await c.env.DB.prepare(
-      `SELECT a.id, a.name, a.ticker, a.class, r.id AS ruling_id, r.status, r.code, s.at AS approved, s.role AS approved_how
-       FROM assets a JOIN rulings r ON r.asset_id = a.id JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved','standing')
-       WHERE NOT EXISTS (SELECT 1 FROM rulings n JOIN signatures ns ON ns.ruling_id = n.id AND ns.role IN ('approved','standing')
-                         WHERE n.asset_id = a.id AND ns.at > s.at)
-       ORDER BY a.id`,
+      // What clients are served: each token's newest approved ruling that was not withdrawn, once per token.
+      `SELECT * FROM (
+         SELECT a.id, a.name, a.ticker, a.class, r.id AS ruling_id, r.status, r.code, s.at AS approved, s.role AS approved_how,
+           EXISTS (SELECT 1 FROM questions q WHERE q.ruling_id = r.id AND q.question LIKE 'Reopened by the Scholar%') AS reopened,
+           ROW_NUMBER() OVER (PARTITION BY a.id ORDER BY s.at DESC, r.rowid DESC) AS rn
+         FROM assets a JOIN rulings r ON r.asset_id = a.id JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved','standing')
+         WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return'))
+       WHERE rn = 1 ORDER BY id`,
     ).all();
     return c.html(<LibraryPage rows={results} />);
   });
