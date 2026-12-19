@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import fixture from "./fixtures/catalog-v1.json";
 import { importCatalog } from "../src/catalog/load";
 import { decideQuality, examine, qualityView, runQuality } from "../src/quality";
+import { reopen } from "../src/review/approve";
 import { dataCheck } from "../src/health";
 import { QualityPage } from "../src/views/pages";
 import worker, { QUALITY_CRON } from "../src/index";
@@ -120,11 +121,32 @@ describe("the Scholar's decisions", () => {
     expect(a.sample.filter((s) => s.status === "Halal")).toHaveLength(12);
     expect(a.sample.some((s) => s.assetId === "NEW")).toBe(false);
     await decideQuality(db, { spot: a.sample[0].rulingId }, "Shariah Scholar");
-    await expect(decideQuality(db, { spot: "nope" }, "x")).rejects.toThrow(/not in the spot-check list/);
+    await expect(decideQuality(db, { spot: "nope" }, "x")).rejects.toThrow(/not waiting in the spot-check list/);
     const html = String(QualityPage({ v: await qualityView(db) }));
     expect(html).not.toContain(`name="spot" value="${a.sample[0].rulingId}"`);
     expect(html).toContain(`name="spot" value="${a.sample[1].rulingId}"`);
     expect(html).toContain("Wrong or missing");
+  });
+
+  it("a ruling sent for redrafting leaves the spot-check and the open points, and no other takes its place", async () => {
+    const v = await qualityView(db);
+    const [a, b] = v.left;
+    await reopen(db, a.rulingId, "Check again", false);
+    await reopen(db, b.rulingId, "Wrong result", true);
+    const point = v.open.find((f) => f.check === "missing")!;
+    await reopen(db, point.tokens[0].rulingId, "Add the text", false);
+    for (const again of [false, true]) {
+      if (again) await runQuality(db);
+      const w = await qualityView(db);
+      expect(w.left).toHaveLength(v.left.length - 2);
+      expect(w.left.some((s) => s.rulingId === a.rulingId || s.rulingId === b.rulingId)).toBe(false);
+      expect(w.open.some((f) => f.key === point.key)).toBe(false);
+      expect(w.redrafting.some((f) => f.key === point.key)).toBe(true);
+    }
+    const html = String(QualityPage({ v: await qualityView(db) }));
+    expect(html).toContain("Being redrafted");
+    expect(html).toContain(`action="/desk/rulings/${v.left[2].rulingId}/reopen"`);
+    expect(html).toContain("Read the ruling");
   });
 
   it("runs on its own cron", async () => {

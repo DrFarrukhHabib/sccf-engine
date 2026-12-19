@@ -178,6 +178,9 @@ function judge(cur: Cur[], answers: Ans[], nets: { ruling_id: string; network: s
 /** Runs the data check and saves it in job_runs (job = 'quality'), keeping the newest QUALITY_KEPT. */
 export async function runQuality(db: D1Database, now = new Date()): Promise<Quality> {
   const q = await examine(db, now);
+  // The spot-check list is chosen once: a ruling that leaves it (confirmed, reopened or withdrawn) is not replaced by another.
+  const before = (await qualityView(db)).q?.sample;
+  if (before?.length) q.sample = before;
   await db.batch([
     db.prepare("INSERT INTO job_runs (job, started_at, finished_at, ok, report) VALUES ('quality', ?, ?, 1, ?)").bind(q.at, q.at, JSON.stringify(q)),
     db.prepare("DELETE FROM job_runs WHERE job = 'quality' AND id NOT IN (SELECT id FROM job_runs WHERE job = 'quality' ORDER BY id DESC LIMIT ?)").bind(QUALITY_KEPT),
@@ -185,7 +188,9 @@ export async function runQuality(db: D1Database, now = new Date()): Promise<Qual
   return q;
 }
 
-export interface QualityView { q: Quality | null; open: Finding[]; accepted: (Finding & { note: string | null })[]; spotted: Set<string> }
+export interface Texts { what: string | null; why: string | null; how: string | null; know: string | null; deciding: string | null }
+/** `redrafting`: points on rulings the Scholar has reopened or withdrawn; `left`: spot-checks he has not decided yet. */
+export interface QualityView { q: Quality | null; open: Finding[]; redrafting: Finding[]; left: (TokenRef & { text: Texts | null })[]; accepted: (Finding & { note: string | null })[] }
 
 /** The newest saved result, with the points the Scholar has already accepted set apart. */
 export async function qualityView(db: D1Database): Promise<QualityView> {
@@ -193,11 +198,23 @@ export async function qualityView(db: D1Database): Promise<QualityView> {
   const done = new Map((await db.prepare("SELECT key, kind, note FROM quality_decisions").all<{ key: string; kind: string; note: string | null }>()).results.map((d) => [d.key, d]));
   let q: Quality | null = null;
   try { q = row ? (JSON.parse(row.report) as Quality) : null; } catch { q = null; }
+  const ids = [...new Set([...(q?.findings ?? []).flatMap((f) => f.tokens), ...(q?.sample ?? [])].map((t) => t.rulingId))];
+  const reopened = new Set(ids.length ? (await db.prepare(
+    `SELECT value AS id FROM json_each(?1) WHERE EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = value AND e.type = 'Return')
+       OR EXISTS (SELECT 1 FROM questions x WHERE x.ruling_id = value AND x.question LIKE 'Reopened by the Scholar%')`,
+  ).bind(JSON.stringify(ids)).all<{ id: string }>()).results.map((r) => r.id) : []);
+  const undecided = (q?.findings ?? []).filter((f) => !done.has(f.key));
+  const busy = (f: Finding) => f.tokens.some((t) => reopened.has(t.rulingId));
+  const left = (q?.sample ?? []).filter((s) => !done.has(`spot:${s.rulingId}`) && !reopened.has(s.rulingId));
+  const texts = new Map(left.length ? (await db.prepare(
+    `SELECT r.id, r.deciding_question AS deciding, p.what, p.why, p.how, p.know FROM rulings r LEFT JOIN public_fields p ON p.ruling_id = r.id WHERE r.id IN (SELECT value FROM json_each(?))`,
+  ).bind(JSON.stringify(left.map((s) => s.rulingId))).all<Texts & { id: string }>()).results.map((t) => [t.id, t]) : []);
   return {
     q,
-    open: (q?.findings ?? []).filter((f) => !done.has(f.key)),
+    open: undecided.filter((f) => !busy(f)),
+    redrafting: undecided.filter(busy),
+    left: left.map((s) => ({ ...s, text: texts.get(s.rulingId) ?? null })),
     accepted: (q?.findings ?? []).filter((f) => done.has(f.key)).map((f) => ({ ...f, note: done.get(f.key)!.note })),
-    spotted: new Set([...done.values()].filter((d) => d.kind === "spot_ok").map((d) => d.key.slice("spot:".length))),
   };
 }
 
@@ -207,7 +224,7 @@ export async function decideQuality(db: D1Database, f: { key?: string; check?: s
   const note = f.note?.trim() || null;
   const save = (key: string, kind: string) => db.prepare("INSERT OR IGNORE INTO quality_decisions (key, kind, note, by_whom, at) VALUES (?, ?, ?, ?, ?)").bind(key, kind, note, by, now);
   if (f.spot) {
-    if (!v.q?.sample.some((s) => s.rulingId === f.spot)) throw new Refused("This ruling is not in the spot-check list");
+    if (!v.left.some((s) => s.rulingId === f.spot)) throw new Refused("This ruling is not waiting in the spot-check list: it was confirmed or sent for redrafting already");
     await save(`spot:${f.spot}`, "spot_ok").run();
     return;
   }

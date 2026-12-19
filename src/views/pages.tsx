@@ -832,6 +832,21 @@ export const CopiesPage = ({ waiting, decided, links = [] }: { waiting: Row[]; d
 /** Every network name stored with contract addresses, and the swap chain (chainId) it maps to, if any. */
 const TokenLink = ({ t }: { t: TokenRef }) => <><a href={`/desk/rulings/${t.rulingId}`}>{t.name} ({t.ticker})</a> <Status status={t.status} code={t.code} /></>;
 
+/** Sends a published ruling back for a new draft without leaving the page: the same action as Reopen on the ruling's own page. */
+const RedraftHere = ({ id, back }: { id: string; back: string }) => (
+  <details style="margin-top:6px">
+    <summary>Something is wrong</summary>
+    <form method="post" action={`/desk/rulings/${id}/reopen`} style="margin-top:6px">
+      <input type="hidden" name="back" value={back} />
+      <textarea name="note" rows={2} required placeholder="What should the AI Analyst change or check?"></textarea>
+      <p style="margin:6px 0 0;display:flex;gap:8px;flex-wrap:wrap">
+        <button name="action" value="keep">Redraft, keep it public meanwhile</button>
+        <button name="action" value="withdraw" class="ghost">Withdraw now and redraft</button>
+      </p>
+    </form>
+  </details>
+);
+
 /** What the daily data check found, grouped by check, with the spot-check list. */
 export const QualityPage = ({ v }: { v: QualityView }) => {
   const groups = (level: "fix" | "look") => (Object.keys(CHECKS) as CheckKey[]).filter((k) => CHECKS[k].level === level)
@@ -845,7 +860,7 @@ export const QualityPage = ({ v }: { v: QualityView }) => {
         <tbody>{list.map((f) => (
           <tr>
             <td class="token">{f.tokens.map((t) => <div><TokenLink t={t} /></div>)}</td>
-            <td>{f.detail}</td>
+            <td>{f.detail}{f.tokens.length === 1 && <RedraftHere id={f.tokens[0].rulingId} back={`/desk/quality#${k}`} />}</td>
             <td class="acts"><form method="post" action="/desk/quality/decide" class="inline">
               <input type="hidden" name="key" value={f.key} /><input type="hidden" name="back" value={`/desk/quality#${k}`} />
               <button class="ghost" title="Records that you have seen this and it is right. The ruling does not change.">This is fine</button>
@@ -863,7 +878,7 @@ export const QualityPage = ({ v }: { v: QualityView }) => {
   );
   const fix = groups("fix"), look = groups("look");
   const total = (gs: { list: Finding[] }[]) => gs.reduce((n, g) => n + g.list.length, 0);
-  const left = v.q ? v.q.sample.filter((s) => !v.spotted.has(s.rulingId)) : [];
+  const left = v.left;
   return (
     <Layout title="Data check" active="/desk/library">
       <a class="back" href="/desk/library">← Approved</a>
@@ -878,11 +893,20 @@ export const QualityPage = ({ v }: { v: QualityView }) => {
         {look.length === 0 ? <p class="empty">Nothing here.</p> : look.map((g) => <Group {...g} />)}
       </Section>
       <Section id="spot" cls="s-ok" num="3" title="Your spot-check" count={left.length}
-        hint="A fixed sample of older rulings, across the three results. Open each one and read it. If it is right, press “Looks right”; if not, reopen it from its page.">
+        hint="A fixed sample of older rulings, across the three results. Read each one here, or open it for the full review. Either button takes it off this list.">
         {!v.q || left.length === 0 ? <p class="empty">{v.q?.sample.length ? "All done." : "Nothing here."}</p> : (
           <table><tbody>{left.map((t) => (
             <tr>
-              <td class="token"><TokenLink t={t} /></td>
+              <td class="token"><TokenLink t={t} />
+                {t.text && (
+                  <details style="margin-top:6px">
+                    <summary>Read the ruling</summary>
+                    <p><b>What it is:</b> {t.text.what}</p><p><b>Why this ruling:</b> {t.text.why}</p><p><b>How to use it:</b> {t.text.how}</p>
+                    {t.text.know && <p><b>Things to know:</b> {t.text.know}</p>}
+                    {t.text.deciding && <p class="muted">Decided by the question: {t.text.deciding}</p>}
+                  </details>
+                )}
+                <RedraftHere id={t.rulingId} back="/desk/quality#spot" /></td>
               <td class="acts"><form method="post" action="/desk/quality/decide" class="inline">
                 <input type="hidden" name="spot" value={t.rulingId} /><input type="hidden" name="back" value="/desk/quality#spot" />
                 <button class="approve">Looks right</button>
@@ -891,6 +915,11 @@ export const QualityPage = ({ v }: { v: QualityView }) => {
           ))}</tbody></table>
         )}
       </Section>
+      {v.redrafting.length > 0 && (
+        <Section cls="s-wait" title="Being redrafted" count={v.redrafting.length} hint="You sent these back. Nothing to do here: each point goes away when the new ruling is approved.">
+          <ul>{v.redrafting.map((f) => <li>{CHECKS[f.check].title}: {f.tokens.map((t) => `${t.name} (${t.ticker})`).join(", ")}</li>)}</ul>
+        </Section>
+      )}
       {v.accepted.length > 0 && (
         <Section cls="s-ret" title="Already accepted by you" count={v.accepted.length}>
           <details><summary>Show</summary><ul>{v.accepted.map((f) => <li>{CHECKS[f.check].title}: {f.tokens.map((t) => `${t.name} (${t.ticker})`).join(", ")}</li>)}</ul></details>
