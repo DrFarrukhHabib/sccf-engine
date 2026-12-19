@@ -1,6 +1,9 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { analystCheck, asShown, backupCheck, jobCheck, latestHealth, rankingCheck, redraftCheck, runHealth, saveHealth, worst } from "../src/health";
+import catalogFixture from "./fixtures/catalog-v1.json";
+import { importCatalog } from "../src/catalog/load";
+import { runQuality } from "../src/quality";
 import { runDaily } from "../src/jobs/daily";
 import worker, { HEALTH_CRON } from "../src/index";
 
@@ -108,7 +111,7 @@ describe("the whole check", () => {
     expect(worst(["green", "amber", "green"])).toBe("amber");
     expect(worst(["amber", "red"])).toBe("red");
     const h = await runHealth({ DB: db, BACKUPS: env.BACKUPS }, NOW);
-    expect(h.checks.map((c) => c.id)).toEqual(["analyst", "job", "backup", "ranking", "redrafts", "lists", "draftcheck", "usage"]);
+    expect(h.checks.map((c) => c.id)).toEqual(["analyst", "job", "backup", "ranking", "redrafts", "lists", "draftcheck", "data", "usage"]);
     expect(h.level).toBe("red");
     await saveHealth(db, h);
     expect(await latestHealth(db)).toEqual(h);
@@ -124,6 +127,8 @@ describe("the whole check", () => {
     await db.batch(["analyst_seen", "analyst_read"].map((k) => db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").bind(k, new Date(Date.now() - 6 * 3600_000).toISOString())));
     const listings = Array.from({ length: 500 }, (_, i) => ({ id: i + 1, symbol: `T${i}`, name: `T${i}`, cmc_rank: i + 1 }));
     await runDaily({ DB: db, BACKUPS: env.BACKUPS } as any, { listings: async () => listings, writeRegister: async () => {} });
+    await importCatalog(db, catalogFixture as any);
+    await runQuality(db);
     const quiet = async () => Response.json({ data: { viewer: { accounts: [{ d1AnalyticsAdaptiveGroups: [{ sum: { rowsRead: 40_000, rowsWritten: 900 }, dimensions: { date: "2026-12-09" } }], d1StorageAdaptiveGroups: [] }] } } });
     const h = await runHealth({ DB: db, BACKUPS: env.BACKUPS, CF_ACCOUNT_ID: "acct", CF_ANALYTICS_TOKEN: "tok" }, new Date(Date.now() + 90 * 60_000), { fetch: quiet });
     expect(h.checks.filter((c) => c.level !== "green")).toEqual([]);
@@ -143,7 +148,7 @@ describe("the whole check", () => {
       { waitUntil: (p: Promise<unknown>) => waits.push(p), passThroughOnException() {} } as unknown as ExecutionContext);
     await Promise.all(waits);
     const saved = await latestHealth(db);
-    expect(saved?.checks).toHaveLength(8);
+    expect(saved?.checks).toHaveLength(9);
     const daily = await db.prepare("SELECT COUNT(*) AS n FROM job_runs WHERE job = 'daily'").first<{ n: number }>();
     expect(daily?.n).toBe(0);
   });
@@ -163,7 +168,7 @@ describe("public status page", () => {
     const body = await (await app.request("/health/status", {}, env)).json<any>();
     expect(body.level).toBe("green");
     expect(body.previousLevel).toBe("red");
-    expect(body.checks).toHaveLength(8);
+    expect(body.checks).toHaveLength(9);
     expect(Object.keys(body.checks[0]).sort()).toEqual(["check", "level"]);
     expect(JSON.stringify(body)).not.toMatch(/reason|Last|hours|error/i);
 

@@ -6,6 +6,7 @@
 import { REDRAFTS_SQL } from "./routes/analyst";
 import { copyQueue } from "./copies";
 import { uncheckedCount } from "./review/checker";
+import { CHECKS, qualityView } from "./quality";
 import { linkQueue } from "./wraplinks";
 import { dubaiTime } from "./schedule";
 import { usageCheck, type Fetch } from "./usage";
@@ -175,6 +176,17 @@ export async function checkerCheck(db: D1Database, now: Date): Promise<Check> {
   return { ...base, level, reason: `${drafts} not checked yet, the oldest for over ${level === "red" ? STUCK_RED_DAYS : STUCK_AMBER_DAYS} days.` };
 }
 
+/** The saved data check (src/quality.ts): amber while a published ruling has something wrong or missing. Never red. */
+export async function dataCheck(db: D1Database, now: Date): Promise<Check> {
+  const base = { id: "data", label: "Data check" };
+  const { q, open } = await qualityView(db);
+  if (!q) return { ...base, level: "amber", reason: "Has not run yet. Open Approved → Data check and press “Check now”." };
+  if (hoursSince(q.at, now) > ON_TIME_HOURS) return { ...base, level: "amber", reason: `Last ran ${ago(q.at, now)}.` };
+  const fix = open.filter((f) => CHECKS[f.check].level === "fix").length, look = open.length - fix;
+  if (fix) return { ...base, level: "amber", reason: `${fix} published ${fix === 1 ? "ruling or pair has" : "rulings or pairs have"} something wrong or missing. See Approved → Data check.` };
+  return { ...base, level: "green", reason: `${q.rulings} published rulings checked; nothing wrong or missing${look ? `, ${look} points to look at` : ""}.` };
+}
+
 /** Runs every check. Uses about 20 database queries and one call to Cloudflare's analytics service. */
 export async function runHealth(env: HealthEnv, now = new Date(), deps: { fetch?: Fetch } = {}): Promise<Health> {
   const { results: runs } = await env.DB.prepare(
@@ -191,6 +203,7 @@ export async function runHealth(env: HealthEnv, now = new Date(), deps: { fetch?
     await settle("redrafts", "Returned tokens", () => redraftCheck(env.DB, now)),
     await settle("lists", "Copies and wrapped tokens", () => listsCheck(env.DB, now)),
     await settle("draftcheck", "Checker", () => checkerCheck(env.DB, now)),
+    await settle("data", "Data check", () => dataCheck(env.DB, now)),
     await settle("usage", "Database usage", () => usageCheck(env, now, deps.fetch)),
   ];
   return { level: worst(checks.map((c) => c.level)), checkedAt: now.toISOString(), checks };

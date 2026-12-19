@@ -5,6 +5,7 @@ import { createDesk } from "./routes/desk";
 import { api } from "./routes/api";
 import { runDaily } from "./jobs/daily";
 import { publicStatus, recentHealth } from "./health";
+import { runQuality } from "./quality";
 import { healthAndAlert } from "./alert";
 
 export type Bindings = {
@@ -31,6 +32,8 @@ export type Bindings = {
 };
 /** Cron schedules (UTC), as in wrangler.toml: the nightly job at 07:17 Dubai, the self-check at 08:47 Dubai. */
 export const DAILY_CRON = "17 3 * * *";
+/** The data check of every published ruling, at 08:02 Dubai, on its own so that it can never stop the other two. */
+export const QUALITY_CRON = "2 4 * * *";
 export const HEALTH_CRON = "47 4 * * *";
 export const app = new Hono<{ Bindings: Bindings }>();
 app.get("/health", (c) => c.json({ ok: true }));
@@ -48,6 +51,10 @@ export default {
   async scheduled(event: ScheduledController, env: Bindings, ctx: ExecutionContext) {
     if (event.cron === HEALTH_CRON) {
       ctx.waitUntil(healthAndAlert(env).then((h) => console.log(JSON.stringify({ job: "health", level: h.level, alert: h.alert ?? "none" }))));
+      return;
+    }
+    if (event.cron === QUALITY_CRON) {
+      ctx.waitUntil(runQuality(env.DB).then((q) => console.log(JSON.stringify({ job: "quality", rulings: q.rulings, findings: q.findings.length }))));
       return;
     }
     ctx.waitUntil(runDaily(env).then((r) => console.log(JSON.stringify({ job: "daily", ...r }))));

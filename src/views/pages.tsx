@@ -8,6 +8,7 @@ import { Layout, Section, Status } from "./layout";
 import { ANALYST_SCHEDULE_TEXT, dubaiTime, nextAnalystRun } from "../schedule";
 import { chainIdFor, SWAP_CHAINS } from "../chains";
 import { suggestion, type CheckFacts } from "../copies";
+import { CHECKS, type CheckKey, type Finding, type QualityView, type TokenRef } from "../quality";
 import { DETAIL_FIELDS } from "../details";
 
 /** A link target only if it is a plain web address; anything else (a script link) is never made clickable. */
@@ -702,7 +703,7 @@ export const LibraryPage = ({ rows }: { rows: Row[] }) => {
           { label: "Check the company", n: count("Check the company"), color: "var(--check)" },
         ]} />
       </Section>
-      <p class="muted"><a href="/desk/networks">Network names and swap chains</a></p>
+      <p class="muted"><a href="/desk/quality">Data check</a> · <a href="/desk/networks">Network names and swap chains</a></p>
       <Section cls="s-lib" title="All approved tokens" count={rows.length}>
         {rows.length === 0 ? <p class="empty">Nothing here.</p> : (<>
           <div class="libbar">
@@ -829,6 +830,76 @@ export const CopiesPage = ({ waiting, decided, links = [] }: { waiting: Row[]; d
 };
 
 /** Every network name stored with contract addresses, and the swap chain (chainId) it maps to, if any. */
+const TokenLink = ({ t }: { t: TokenRef }) => <><a href={`/desk/rulings/${t.rulingId}`}>{t.name} ({t.ticker})</a> <Status status={t.status} code={t.code} /></>;
+
+/** What the daily data check found, grouped by check, with the spot-check list. */
+export const QualityPage = ({ v }: { v: QualityView }) => {
+  const groups = (level: "fix" | "look") => (Object.keys(CHECKS) as CheckKey[]).filter((k) => CHECKS[k].level === level)
+    .map((k) => ({ k, list: v.open.filter((f) => f.check === k) })).filter((g) => g.list.length > 0);
+  const Group = ({ k, list }: { k: CheckKey; list: Finding[] }) => (
+    <details id={k} open={list.length <= 10}>
+      <summary><b>{CHECKS[k].title}</b> <span class="count">{list.length}</span></summary>
+      <p class="muted" style="margin:6px 0">{CHECKS[k].help}</p>
+      <table>
+        <thead><tr><th>Token</th><th>What was found</th><th></th></tr></thead>
+        <tbody>{list.map((f) => (
+          <tr>
+            <td class="token">{f.tokens.map((t) => <div><TokenLink t={t} /></div>)}</td>
+            <td>{f.detail}</td>
+            <td class="acts"><form method="post" action="/desk/quality/decide" class="inline">
+              <input type="hidden" name="key" value={f.key} /><input type="hidden" name="back" value={`/desk/quality#${k}`} />
+              <button class="ghost" title="Records that you have seen this and it is right. The ruling does not change.">This is fine</button>
+            </form></td>
+          </tr>
+        ))}</tbody>
+      </table>
+      {CHECKS[k].level === "look" && list.length > 1 && (
+        <form method="post" action="/desk/quality/decide" style="margin:8px 0">
+          <input type="hidden" name="check" value={k} />
+          <button class="ghost">All {list.length} are fine</button>
+        </form>
+      )}
+    </details>
+  );
+  const fix = groups("fix"), look = groups("look");
+  const total = (gs: { list: Finding[] }[]) => gs.reduce((n, g) => n + g.list.length, 0);
+  const left = v.q ? v.q.sample.filter((s) => !v.spotted.has(s.rulingId)) : [];
+  return (
+    <Layout title="Data check" active="/desk/library">
+      <a class="back" href="/desk/library">← Approved</a>
+      <Section cls="s-main" title="Data check" hint="Every morning the engine looks over all published rulings. It only reports: nothing here changes a ruling. To correct one, open it and use Reopen, or Token details.">
+        <p>{v.q ? <>Last run: <b>{dubaiTime(v.q.at)}</b> (Dubai), {v.q.rulings} published rulings.</> : "It has not run yet."}</p>
+        <form method="post" action="/desk/quality/run"><button>Check now</button></form>
+      </Section>
+      <Section id="fix" cls="s-q" num="1" title="Wrong or missing" count={total(fix)}>
+        {fix.length === 0 ? <p class="empty">Nothing here.</p> : fix.map((g) => <Group {...g} />)}
+      </Section>
+      <Section id="look" cls="s-chg" num="2" title="Worth a look" count={total(look)} hint="These may well be right. Press “This is fine” and a point does not come back, unless the token gets a new ruling.">
+        {look.length === 0 ? <p class="empty">Nothing here.</p> : look.map((g) => <Group {...g} />)}
+      </Section>
+      <Section id="spot" cls="s-ok" num="3" title="Your spot-check" count={left.length}
+        hint="A fixed sample of older rulings, across the three results. Open each one and read it. If it is right, press “Looks right”; if not, reopen it from its page.">
+        {!v.q || left.length === 0 ? <p class="empty">{v.q?.sample.length ? "All done." : "Nothing here."}</p> : (
+          <table><tbody>{left.map((t) => (
+            <tr>
+              <td class="token"><TokenLink t={t} /></td>
+              <td class="acts"><form method="post" action="/desk/quality/decide" class="inline">
+                <input type="hidden" name="spot" value={t.rulingId} /><input type="hidden" name="back" value="/desk/quality#spot" />
+                <button class="approve">Looks right</button>
+              </form></td>
+            </tr>
+          ))}</tbody></table>
+        )}
+      </Section>
+      {v.accepted.length > 0 && (
+        <Section cls="s-ret" title="Already accepted by you" count={v.accepted.length}>
+          <details><summary>Show</summary><ul>{v.accepted.map((f) => <li>{CHECKS[f.check].title}: {f.tokens.map((t) => `${t.name} (${t.ticker})`).join(", ")}</li>)}</ul></details>
+        </Section>
+      )}
+    </Layout>
+  );
+};
+
 export const NetworksPage = ({ rows }: { rows: Row[] }) => {
   const mapped = rows.filter((r) => r.chainId !== null);
   const other = rows.filter((r) => r.chainId === null);
