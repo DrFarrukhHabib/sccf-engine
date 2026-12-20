@@ -19,7 +19,7 @@ Base URL: `https://sccf-engine.doctorfarrukhhabib.workers.dev/analyst`. In the S
 | `POST /drafts` | Submit one review (below). The engine derives the outcome, builds the public card and stores a draft. |
 | `GET /answers` | The Scholar's answers you have not yet acted on: `[{id, asset_id, name, ticker, ruling_id, question, answer, latestRulingId}]`. `name` and `ticker` identify the token. `latestRulingId` is the token's newest ruling: put it in `supersedes` when you redraft. |
 | `POST /questions/:id/applied` | Mark an answer as acted on, once you have done what it says. |
-| `POST /questions` | A question for the Scholar: `{assetId, question, about, facts, notFound, options}`. One per token at a time: while one waits, another on the same token is refused (409); go on to the next token. See "Asking the Scholar". |
+| `POST /questions` | A question for the Scholar: `{assetId, question, about, facts, notFound, rule, places, options}`. One per token at a time: while one waits, another on the same token is refused (409); go on to the next token. See "Asking the Scholar". |
 | `POST /events` | Log a `First`, `Re-review`, `Trigger`, `Migration` or `Note` event. |
 | `GET /report?days=7` | The week's work in numbers (drafts, approvals, refusals, questions, wave and backfill progress). Used by the weekly check-in. |
 | `POST /copies` | Submit a copy check (see "Copies"). Returns `{copyId, checkId}`. |
@@ -45,15 +45,17 @@ If an entry cannot be done (for example the copy does not exist on the listed ch
 
 ## Asking the Scholar
 
-The Scholar reads each question on the desk in a few seconds, so write it for him, not for yourself. The engine refuses a question without these parts:
+The Scholar is an expert in Shariah, not in crypto, and the token is new to him. He has no prior knowledge of it, he does not have the rulebook open, and he may want to check a point himself before he answers. So give him three things: what the token is, what the rulebook says, and where to look. Write in simple, everyday English, as you would speak to a learned friend who has never used a crypto app. The engine refuses a question without these parts:
 
-- `question`: one short sentence, at most 300 characters, asking exactly what he must decide. Example: "Which table should rule CARDS, and does its random-pack product make the token Haram (R3), Doubtful, or only a use condition?"
-- `about`: two or three plain sentences on what the token and its project are, as you would explain them to someone who has never heard of it.
-- `facts`: the facts that bear on the decision, one per item: `{text, source}`, each a single plain sentence with its page. Three to six is usual. No contract addresses, tables or long quotes.
+- `question`: one short sentence, at most 300 characters, asking exactly what he must decide. No rulebook codes or table names here. Ask about the fact or the judgment, not about our tables. Example: "CARDS sells packs whose contents are random. Is that the heart of this business, or a side product?"
+- `about`: two or three plain sentences on what the token and its project are, as you would explain them to someone who has never heard of it: what people do with it, what a holder gets, and how the project earns money.
+- `facts`: the facts that bear on the decision, one per item: `{text, source}`, each a single plain sentence with the full web address of its page (the exact page, not the home page). Three to six is usual. Include the facts on both sides, not only those that favour one answer. No contract addresses, tables or long quotes.
 - `notFound`: what you looked for and could not find, one short item each.
+- `rule`: `{checkId, explanation}`. `checkId` is the catalog question in doubt; the desk shows its exact wording. `explanation` is one to three plain sentences: what the rulebook says on this point, and how his answer changes the result. Example: "A game whose core is gambling is Haram. If betting is only one optional feature, the token stays Halal and users are told to avoid the betting." Leave out `checkId` only when no catalog question is involved.
+- `places`: one to five pages where he can check the point himself: `{label, url, lookFor}`. Always include the official website or the white paper when one exists. `lookFor` says where on the page and what to look for, for example "Section 5, Token uses: the line on betting".
 - `options`: two to five answers he can pick with one click, each naming the result in plain words with its code (e.g. "UTIL: Halal with a use condition (H2)").
 
-Explain codes and table names in plain words the first time they appear. Do not put your reasoning about catalog rows in the question; the options carry it.
+Avoid technical words. When one is needed (staking, governance, perpetual futures, liquidity pool), explain it in a few words the first time: "staking (locking coins to help run the network, for a reward)". Do not put your reasoning about catalog rows in the question; the options carry it.
 
 ## Choosing the batch
 
@@ -79,12 +81,13 @@ Re-reviews in `reReviews` come after the batch, up to 15 per run. The wave is fr
 5. **Rewards.** If the token has reward programmes, answer the REWARD (stablecoins) or AIR (airdrops) table in `rewards`. `rewards` is always a list, even with one table: `"rewards": [{"section": "REWARD", "answers": {"REWARD-1": "no", "REWARD-2": "yes"}}]`. Leave it out when there are none. Every `yes` in it needs its own entry in `evidence`, like any other answer.
 6. **Codes.** Where a check's outcome is "coded by that business" (NATIVE-1, LST-4, EXCH-1, INDEX-2/3/4, AIR), give the code in `codes`; otherwise the engine sends it to the Scholar without one.
 7. **Public fields** (the summary every client shows; the Scholar approves it with the ruling). `what` (completes "What it is: …"), `why` (why this ruling, one or two sentences), `how` (how a user may or may not use it) are required; `know` (things to know) is optional. Plain words; no codes, rule numbers, exact figures, names, tool names, charity or version numbers. The engine refuses a draft that breaks these rules.
-8. **Briefing for the Scholar** (required; never shown to users). A short report he reads before deciding, written in full, plain sentences with correct grammar, as you would explain the token to a colleague who has never heard of it:
+8. **Briefing for the Scholar** (required; never shown to users). A short report he reads before deciding, written in full, plain sentences with correct grammar, as you would explain the token to a Shariah scholar who has never heard of it and is not a crypto user. Avoid technical words; explain any you need in a few words the first time:
    - `project`: two to four sentences on what the project is, who runs it and what it does.
    - `token`: two to four sentences on what the token is and how it works for a holder: what it gives, where its value comes from, any rewards, staking or buybacks.
    - `findings`: three to six findings that bear on the ruling, one full sentence each, in plain words (not notes like "CFTC order 2021").
    - `uncertain`: what you could not confirm, one sentence each (an empty list if nothing).
-   - `reasoning`: two or three sentences on how the table's questions lead to this result, naming the deciding question in plain words.
+   - `reasoning`: two or three sentences on how the table's questions lead to this result, naming the deciding question in plain words and saying what the rulebook says on it.
+   The desk lists every answer's source page under "Check it yourself" with its evidence line, so write each evidence line as what he will see on that page, and where.
    Example: `"briefing": {"project": "…", "token": "…", "findings": ["…", "…"], "uncertain": [], "reasoning": "…"}`. The engine refuses a draft without it.
 9. **Company** (tokenized shares only). When the result is "Check the company" (STOCK, S1), also send `company`: `{name, stockTicker, exchange}` of the company behind the token, from the issuer's documents (for example `{"name": "Apple Inc.", "stockTicker": "AAPL", "exchange": "Nasdaq"}`). Users look the company up on a Shariah stock-screening service. The engine refuses such a draft without it.
 10. **Metal** (gold and silver tokens only). Every draft through the GOLD table must send `metal`: `"gold"` or `"silver"`, the metal behind the token. The engine refuses the draft without it.

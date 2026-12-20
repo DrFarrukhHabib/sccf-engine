@@ -172,6 +172,8 @@ describe("analyst door", () => {
     facts: [{ text: "Most trading volume is on exchanges.", source: "https://example.com/a" }],
     notFound: ["Any merchant-use figures"],
     options: ["Yes: Doubtful D3", "No: Halal H1"],
+    rule: { checkId: "MEME-1", explanation: "The rulebook treats a coin that began as a joke by what it is used for now." },
+    places: [{ label: "Official website", url: "https://dogecoin.com", lookFor: "The page on where the coin is accepted." }],
   };
 
   it("stores a structured question for the Scholar", async () => {
@@ -179,7 +181,8 @@ describe("analyst door", () => {
     expect(res.status).toBe(201);
     const q = await db.prepare("SELECT question, context, options_json FROM questions WHERE asset_id = 'SCCF-0200'").first<any>();
     expect(q.question).toBe("Is DOGE still mainly speculative?");
-    expect(JSON.parse(q.context)).toEqual({ about: goodQuestion.about, facts: goodQuestion.facts, notFound: goodQuestion.notFound });
+    expect(JSON.parse(q.context)).toEqual({ about: goodQuestion.about, facts: goodQuestion.facts, notFound: goodQuestion.notFound,
+      rule: { ...goodQuestion.rule, wording: fixture.checks.find((x: any) => x.id === "MEME-1")!.question }, places: goodQuestion.places });
     expect(q.options_json).toBe('["Yes: Doubtful D3","No: Halal H1"]');
   });
 
@@ -190,6 +193,21 @@ describe("analyst door", () => {
     expect((await post("/analyst/questions", { ...goodQuestion, about: "" })).status).toBe(422);
     expect((await post("/analyst/questions", { ...goodQuestion, facts: [] })).status).toBe(422);
     expect((await post("/analyst/questions", { ...goodQuestion, options: ["Only one"] })).status).toBe(422);
+  });
+
+  it("refuses a question without its rule, places to check, a page for every fact, or in codes", async () => {
+    for (const [over, msg] of [
+      [{ rule: undefined }, /rule is required/],
+      [{ rule: { ...goodQuestion.rule, checkId: "MEME-99" } }, /not a question in the rulebook/],
+      [{ places: [] }, /places is required/],
+      [{ places: [{ label: "Site", url: "dogecoin.com", lookFor: "The page on where the coin is accepted." }] }, /places is required/],
+      [{ facts: [{ text: "DOGE is traded." }] }, /Every fact needs its `source`/],
+      [{ question: "Is DOGE Doubtful (D3)?" }, /plain words, without rulebook codes \(D3\)/],
+    ] as const) {
+      const res = await post("/analyst/questions", { ...goodQuestion, ...over });
+      expect(res.status).toBe(422);
+      expect(((await res.json()) as any).error).toMatch(msg);
+    }
   });
 
   it("every draft carries a plain-language briefing for the Scholar, stored with the draft", async () => {

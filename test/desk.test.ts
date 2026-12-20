@@ -1,3 +1,4 @@
+import { explorerUrl, RichText } from "../src/views/explain";
 import { env } from "cloudflare:test";
 import { Hono } from "hono";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -372,12 +373,46 @@ describe("questions are easy to read", () => {
     await db.prepare("INSERT INTO questions (id, asset_id, question, context, options_json) VALUES ('Q-struct', 'SCCF-0104', 'Which table should rule CARDS?', ?, '[\"EXCH\",\"UTIL\"]')").bind(ctx).run();
     const html = await (await desk("/desk/questions")).text();
     expect(html).toContain("Which table should rule CARDS?");
-    expect(html).toContain("What it is");
+    expect(html).toContain("What this token is");
     expect(html).toContain("CARDS is the platform token of a trading-card business.");
     expect(html).toContain("<li>Its main product is a random card pack (gacha).");
     expect(html).toContain('href="https://docs.example.com/product-info"');
     expect(html).toContain("Not found");
     expect(html).toContain("<li>The share of revenue from the gacha</li>");
+    // A question asked before pages to check were required lists its facts' sources instead, naming the site.
+    expect(html).toContain("Check it yourself");
+    expect(html).toContain("docs.example.com ↗");
+  });
+
+  it("the rule, the meaning of each result, and the pages to check stand beside the question", async () => {
+    const ctx = JSON.stringify({
+      about: "The game's site is titanstap.io and its docs are at https://docs.titanstap.io/paper.",
+      facts: [{ text: "Betting is one of ten uses.", source: "https://docs.titanstap.io/paper" }], notFound: [],
+      rule: { checkId: "GAME-1", wording: "Is the game built on chance?", explanation: "A game whose core is gambling is Haram." },
+      places: [{ label: "White paper", url: "https://docs.titanstap.io/paper", lookFor: "The list of token uses, under Betting." }, { label: "Bad", url: "javascript:alert(1)", lookFor: "never shown" }],
+    });
+    await db.prepare("INSERT INTO questions (id, asset_id, question, context, options_json) VALUES ('Q-rule', 'SCCF-0104', 'Is betting the core?', ?, '[\"Yes: Haram (R3)\",\"No: Halal (H1)\"]')").bind(ctx).run();
+    const html = await (await desk("/desk/questions")).text();
+    expect(html).toContain("A game whose core is gambling is Haram.");
+    expect(html).toContain("<q>Is the game built on chance?</q>");
+    expect(html).toContain("Gambling, loot boxes, prediction and decision markets.");
+    expect(html).toContain("/desk/rulebook#table-GAME");
+    expect(html).toContain("White paper ↗");
+    expect(html).toContain("The list of token uses, under Betting.");
+    expect(html).toContain('<a href="https://titanstap.io" target="_blank" rel="noopener noreferrer">titanstap.io</a> and its docs');
+    expect(html).toContain('>https://docs.titanstap.io/paper</a>.');
+    expect(html).not.toContain("javascript:alert");
+  });
+
+  it("finds web addresses in text, and explorer pages for contract addresses", () => {
+    const links = (t: string) => [...String(RichText({ text: t })).matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+    expect(links("See https://a.io/x(1), or a.gitbook.io/b. Write to me@mail.com about v1.2 and Node.js")).toEqual(["https://a.io/x(1)", "https://a.gitbook.io/b"]);
+    expect(links("(https://b.org/p)")).toEqual(["https://b.org/p"]);
+    expect(explorerUrl("Base", "0x" + "a".repeat(40))).toBe("https://basescan.org/token/0x" + "a".repeat(40));
+    expect(explorerUrl("Ethereum", "native")).toBeNull();
+    expect(explorerUrl(42161, "0x" + "e".repeat(40))).toBeNull();
+    expect(explorerUrl("Solana", "So11111111111111111111111111111111111111112")).toBe("https://solscan.io/token/So11111111111111111111111111111111111111112");
+    expect(explorerUrl("Arbitrum Nova", "0x" + "a".repeat(40))).toBeNull();
   });
 
   it("an older plain-text question keeps its line breaks", async () => {

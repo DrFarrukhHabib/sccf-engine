@@ -52,7 +52,8 @@ describe("a review filed under the wrong token is refused", () => {
     expect((await draft("SC-TT")).status).toBe(201);
   });
   it("a question, but a question about no particular token is accepted", async () => {
-    const q = { question: "Which table should rule this game token?", about: "Titan's Tap is a tapping game.", facts: [{ text: "The token buys items.", source: "https://example.org" }] };
+    const q = { question: "Which table should rule this game token?", about: "Titan's Tap is a tapping game.", facts: [{ text: "The token buys items.", source: "https://example.org" }],
+      rule: { explanation: "The rulebook asks what the token is mainly used for; that decides its result." }, places: [{ label: "Official website", url: "https://example.org", lookFor: "The section on what the token is for." }] };
     expect(await error(await post("/analyst/questions", { ...q, assetId: "SC-RW" }))).toMatch(/This question was submitted for SC-RW/);
     expect((await post("/analyst/questions", { ...q, assetId: "SC-TT" })).status).toBe(201);
     expect((await post("/analyst/questions", q)).status).toBe(201);

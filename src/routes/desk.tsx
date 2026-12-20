@@ -54,7 +54,7 @@ const CHECK_COLS = `(SELECT d.verdict FROM draft_checks d WHERE d.ruling_id = r.
   (SELECT d.summary FROM draft_checks d WHERE d.ruling_id = r.id) AS check_summary, (SELECT d.problems FROM draft_checks d WHERE d.ruling_id = r.id) AS check_problems,
   (SELECT d.at FROM draft_checks d WHERE d.ruling_id = r.id) AS check_at`;
 /** An open question shows the Checker's concern about the token's current draft, so he sees it before he answers. */
-const OPEN_QUESTIONS = `SELECT q.id, q.asset_id, a.name AS asset_name, q.question, q.context, q.options_json AS options,
+const OPEN_QUESTIONS = `SELECT q.id, q.asset_id, a.name AS asset_name, a.coingecko_id, q.question, q.context, q.options_json AS options,
     (SELECT d.summary FROM draft_checks d WHERE d.asset_id = q.asset_id AND d.verdict = 'attention'
        AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = d.ruling_id) AND NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = d.ruling_id)
      ORDER BY d.at DESC LIMIT 1) AS check_summary
