@@ -8,7 +8,7 @@ import { chainIdFor, servedAddress } from "./chains";
 import type { Answer, Status } from "./db/types";
 import { GENERIC, namesToken } from "./identity";
 import { codeFitsStatus, deriveOutcome } from "./rules/derive";
-import { Refused } from "./review/approve";
+import { Refused, WAITING_DRAFT } from "./review/approve";
 
 /** fix: something is wrong or missing. look: it may be right, but someone should confirm it. */
 export const CHECKS = {
@@ -189,37 +189,73 @@ export async function runQuality(db: D1Database, now = new Date()): Promise<Qual
 }
 
 export interface Texts { what: string | null; why: string | null; how: string | null; know: string | null; deciding: string | null }
-/** `redrafting`: points on rulings the Scholar has reopened or withdrawn; `left`: spot-checks he has not decided yet. */
-export interface QualityView { q: Quality | null; open: Finding[]; redrafting: Finding[]; left: (TokenRef & { text: Texts | null })[]; accepted: (Finding & { note: string | null })[] }
+/** One row of the page: every open point about the same token (or the same group of tokens), decided together. */
+export interface Row { id: string; tokens: TokenRef[]; points: Finding[]; fix: boolean }
+/**
+ * `rows`: what the Scholar is asked. `handled`: points that need nothing from him here, with the reason, so a token is
+ * never put to him in two places (20 December 2026). `left`: spot-checks he has not decided yet.
+ */
+export interface QualityView {
+  q: Quality | null; open: Finding[]; rows: Row[]; handled: (Finding & { why: string })[];
+  left: (TokenRef & { text: Texts | null })[]; accepted: (Finding & { note: string | null })[];
+}
 
-/** The newest saved result, with the points the Scholar has already accepted set apart. */
+/** Points that share a token form one row. */
+export function toRows(open: Finding[]): Row[] {
+  let rows: Row[] = [];
+  for (const f of open) {
+    const mine = rows.filter((r) => r.tokens.some((t) => f.tokens.some((x) => x.assetId === t.assetId)));
+    const tokens = [...mine.flatMap((r) => r.tokens), ...f.tokens].filter((t, i, all) => all.findIndex((x) => x.assetId === t.assetId) === i);
+    const points = [...mine.flatMap((r) => r.points), f];
+    rows = [...rows.filter((r) => !mine.includes(r)), { id: "", tokens, points, fix: points.some((p) => CHECKS[p.check].level === "fix") }];
+  }
+  return rows.map((r) => ({ ...r, id: r.tokens.map((t) => t.rulingId).sort().join("+") })).sort((a, b) => Number(b.fix) - Number(a.fix));
+}
+
+/** The newest saved result, compared with the state of the desk right now. */
 export async function qualityView(db: D1Database): Promise<QualityView> {
   const row = await db.prepare("SELECT report FROM job_runs WHERE job = 'quality' ORDER BY id DESC LIMIT 1").first<{ report: string }>();
   const done = new Map((await db.prepare("SELECT key, kind, note FROM quality_decisions").all<{ key: string; kind: string; note: string | null }>()).results.map((d) => [d.key, d]));
   let q: Quality | null = null;
   try { q = row ? (JSON.parse(row.report) as Quality) : null; } catch { q = null; }
-  const ids = [...new Set([...(q?.findings ?? []).flatMap((f) => f.tokens), ...(q?.sample ?? [])].map((t) => t.rulingId))];
-  const reopened = new Set(ids.length ? (await db.prepare(
-    `SELECT value AS id FROM json_each(?1) WHERE EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = value AND e.type = 'Return')
-       OR EXISTS (SELECT 1 FROM questions x WHERE x.ruling_id = value AND x.question LIKE 'Reopened by the Scholar%')`,
-  ).bind(JSON.stringify(ids)).all<{ id: string }>()).results.map((r) => r.id) : []);
-  const undecided = (q?.findings ?? []).filter((f) => !done.has(f.key));
-  const busy = (f: Finding) => f.tokens.some((t) => reopened.has(t.rulingId));
-  const left = (q?.sample ?? []).filter((s) => !done.has(`spot:${s.rulingId}`) && !reopened.has(s.rulingId));
+  const tokens = [...(q?.findings ?? []).flatMap((f) => f.tokens), ...(q?.sample ?? [])];
+  const assets = JSON.stringify([...new Set(tokens.map((t) => t.assetId))]);
+  const current = new Set<string>(), drafted = new Set<string>(), sent = new Set<string>(), reopened = new Set<string>();
+  if (tokens.length) {
+    const [cur, drafts, back, again] = await db.batch<{ id: string }>([
+      db.prepare(`WITH ${CUR} SELECT id FROM cur WHERE asset_id IN (SELECT value FROM json_each(?))`).bind(assets),
+      db.prepare(`SELECT DISTINCT r.asset_id AS id FROM rulings r WHERE r.asset_id IN (SELECT value FROM json_each(?)) AND ${WAITING_DRAFT}`).bind(assets),
+      db.prepare(`SELECT DISTINCT q.asset_id AS id FROM questions q WHERE q.asset_id IN (SELECT value FROM json_each(?)) AND q.answer IS NOT NULL
+        AND (q.question LIKE 'Returned by the %' OR q.question LIKE 'Reopened by the Scholar%')
+        AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.asset_id = q.asset_id AND n.created_at > q.answered_at)`).bind(assets),
+      db.prepare("SELECT DISTINCT q.ruling_id AS id FROM questions q WHERE q.asset_id IN (SELECT value FROM json_each(?)) AND q.question LIKE 'Reopened by the Scholar%'").bind(assets),
+    ]);
+    const fill = (set: Set<string>, r: D1Result<{ id: string }>) => r.results.forEach((x) => set.add(x.id));
+    fill(current, cur); fill(drafted, drafts); fill(sent, back); fill(reopened, again);
+  }
+  // A point about a ruling that has since been replaced or withdrawn is over, even before the next run says so.
+  const live = (q?.findings ?? []).filter((f) => f.tokens.every((t) => current.has(t.rulingId)));
+  const why = (f: Finding) =>
+    f.tokens.some((t) => drafted.has(t.assetId)) ? "a new draft is on To do; decide it there"
+      : f.tokens.some((t) => sent.has(t.assetId)) ? "being redrafted"
+      : f.check === "missing" ? "the AI Analyst is completing it" : null;
+  const undecided = live.filter((f) => !done.has(f.key)).map((f) => ({ ...f, why: why(f) }));
+  const open = undecided.filter((f) => !f.why).map(({ why: _, ...f }) => f);
+  const left = (q?.sample ?? []).filter((s) => !done.has(`spot:${s.rulingId}`) && !reopened.has(s.rulingId)
+    && current.has(s.rulingId) && !drafted.has(s.assetId) && !sent.has(s.assetId));
   const texts = new Map(left.length ? (await db.prepare(
     `SELECT r.id, r.deciding_question AS deciding, p.what, p.why, p.how, p.know FROM rulings r LEFT JOIN public_fields p ON p.ruling_id = r.id WHERE r.id IN (SELECT value FROM json_each(?))`,
   ).bind(JSON.stringify(left.map((s) => s.rulingId))).all<Texts & { id: string }>()).results.map((t) => [t.id, t]) : []);
   return {
-    q,
-    open: undecided.filter((f) => !busy(f)),
-    redrafting: undecided.filter(busy),
+    q, open, rows: toRows(open),
+    handled: undecided.filter((f): f is Finding & { why: string } => !!f.why),
     left: left.map((s) => ({ ...s, text: texts.get(s.rulingId) ?? null })),
-    accepted: (q?.findings ?? []).filter((f) => done.has(f.key)).map((f) => ({ ...f, note: done.get(f.key)!.note })),
+    accepted: live.filter((f) => done.has(f.key)).map((f) => ({ ...f, note: done.get(f.key)!.note })),
   };
 }
 
-/** The Scholar accepts one point, or every open point of one check, or confirms a spot-checked ruling. Changes no ruling. */
-export async function decideQuality(db: D1Database, f: { key?: string; check?: string; spot?: string; note?: string }, by: string, now = new Date().toISOString()) {
+/** The Scholar accepts every open point of one row, or confirms a spot-checked ruling. Changes no ruling. */
+export async function decideQuality(db: D1Database, f: { row?: string; spot?: string; note?: string }, by: string, now = new Date().toISOString()) {
   const v = await qualityView(db);
   const note = f.note?.trim() || null;
   const save = (key: string, kind: string) => db.prepare("INSERT OR IGNORE INTO quality_decisions (key, kind, note, by_whom, at) VALUES (?, ?, ?, ?, ?)").bind(key, kind, note, by, now);
@@ -228,7 +264,7 @@ export async function decideQuality(db: D1Database, f: { key?: string; check?: s
     await save(`spot:${f.spot}`, "spot_ok").run();
     return;
   }
-  const keys = v.open.filter((x) => (f.key ? x.key === f.key : !!f.check && x.check === f.check && CHECKS[x.check].level === "look")).map((x) => x.key);
+  const keys = (v.rows.find((r) => r.id === f.row)?.points ?? []).map((p) => p.key);
   if (!keys.length) throw new Refused("This point is no longer open. Go back and refresh the page.");
   await db.batch(keys.map((k) => save(k, "accepted")));
 }

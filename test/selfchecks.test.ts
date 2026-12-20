@@ -56,6 +56,9 @@ describe("a review filed under the wrong token is refused", () => {
     expect(await error(await post("/analyst/questions", { ...q, assetId: "SC-RW" }))).toMatch(/This question was submitted for SC-RW/);
     expect((await post("/analyst/questions", { ...q, assetId: "SC-TT" })).status).toBe(201);
     expect((await post("/analyst/questions", q)).status).toBe(201);
+    const again = await post("/analyst/questions", { ...q, question: "Is this game token Halal?", assetId: "SC-TT" });
+    expect(again.status).toBe(409);
+    expect(await error(again)).toMatch(/already waiting for the Scholar/);
   });
 });
 

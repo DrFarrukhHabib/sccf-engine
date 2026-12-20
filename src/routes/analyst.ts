@@ -102,6 +102,7 @@ analyst.get("/queue", async (c) => {
       `WITH ${RANKS}
        SELECT id, name, ticker, class, (SELECT MIN(k.rank) FROM ranks k WHERE ${MATCHES("k", "assets")}) AS market_rank
        FROM assets WHERE id NOT IN (SELECT asset_id FROM rulings)
+         AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.asset_id = assets.id AND q.answer IS NULL) -- waiting for the Scholar
        ORDER BY market_rank IS NULL, market_rank, id LIMIT ?`,
     )
     .bind(BATCH).all();
@@ -463,6 +464,9 @@ analyst.post("/questions", async (c) => {
   if (b.assetId) {
     const a = (await c.env.DB.prepare("SELECT name, ticker FROM assets WHERE id = ?").bind(b.assetId).first<{ name: string; ticker: string }>())!;
     if (!namesToken(a, [question, about, ...facts.map((f) => f.text), ...options])) return c.json(fail(wrongToken(b.assetId, a, "question")), 422);
+    // One question per token at a time: two could be answered differently.
+    const asked = await c.env.DB.prepare("SELECT id, question FROM questions WHERE asset_id = ? AND answer IS NULL LIMIT 1").bind(b.assetId).first<{ id: string; question: string }>();
+    if (asked) return c.json(fail(`A question on ${b.assetId} is already waiting for the Scholar (${asked.id}: "${asked.question}"). Do not ask again; go on to another token.`), 409);
   }
   const id = crypto.randomUUID();
   await c.env.DB.prepare("INSERT INTO questions (id, asset_id, ruling_id, question, context, options_json) VALUES (?, ?, ?, ?, ?, ?)")
