@@ -34,7 +34,8 @@ export async function fastLane(db: D1Database, limit = 15) {
             WHERE s.cmc_id = m.cmc_id AND s.rank <= ?1 AND s.taken_at IN (SELECT taken_at FROM lastn)) = ?3
        AND EXISTS (SELECT 1 FROM waves)
        AND m.cmc_id NOT IN (SELECT cmc_id FROM wave_items WHERE wave = (SELECT MAX(id) FROM waves))
-       AND NOT EXISTS (SELECT 1 FROM assets a WHERE ${MATCHES("m", "a")} AND ${HAS_RULING("a")})
+       AND NOT EXISTS (SELECT 1 FROM assets a WHERE ${MATCHES("m", "a")} AND (${HAS_RULING("a")}
+         OR EXISTS (SELECT 1 FROM questions q WHERE q.asset_id = a.id AND q.answer IS NULL)))
      ORDER BY m.rank LIMIT ?2`,
   ).bind(FAST_LANE_RANK, limit, FAST_LANE_NIGHTS).all<{ cmc_id: string; symbol: string; name: string; rank: number; assetId: string | null }>();
   return results;

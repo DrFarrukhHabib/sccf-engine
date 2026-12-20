@@ -220,29 +220,31 @@ export async function qualityView(db: D1Database): Promise<QualityView> {
   try { q = row ? (JSON.parse(row.report) as Quality) : null; } catch { q = null; }
   const tokens = [...(q?.findings ?? []).flatMap((f) => f.tokens), ...(q?.sample ?? [])];
   const assets = JSON.stringify([...new Set(tokens.map((t) => t.assetId))]);
-  const current = new Set<string>(), drafted = new Set<string>(), sent = new Set<string>(), reopened = new Set<string>();
+  const asked = new Set<string>(), current = new Set<string>(), drafted = new Set<string>(), sent = new Set<string>(), reopened = new Set<string>();
   if (tokens.length) {
-    const [cur, drafts, back, again] = await db.batch<{ id: string }>([
+    const [cur, drafts, back, again, open] = await db.batch<{ id: string }>([
       db.prepare(`WITH ${CUR} SELECT id FROM cur WHERE asset_id IN (SELECT value FROM json_each(?))`).bind(assets),
       db.prepare(`SELECT DISTINCT r.asset_id AS id FROM rulings r WHERE r.asset_id IN (SELECT value FROM json_each(?)) AND ${WAITING_DRAFT}`).bind(assets),
       db.prepare(`SELECT DISTINCT q.asset_id AS id FROM questions q WHERE q.asset_id IN (SELECT value FROM json_each(?)) AND q.answer IS NOT NULL
         AND (q.question LIKE 'Returned by the %' OR q.question LIKE 'Reopened by the Scholar%')
         AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.asset_id = q.asset_id AND n.created_at > q.answered_at)`).bind(assets),
       db.prepare("SELECT DISTINCT q.ruling_id AS id FROM questions q WHERE q.asset_id IN (SELECT value FROM json_each(?)) AND q.question LIKE 'Reopened by the Scholar%'").bind(assets),
+      db.prepare("SELECT DISTINCT q.asset_id AS id FROM questions q WHERE q.asset_id IN (SELECT value FROM json_each(?)) AND q.answer IS NULL").bind(assets),
     ]);
     const fill = (set: Set<string>, r: D1Result<{ id: string }>) => r.results.forEach((x) => set.add(x.id));
-    fill(current, cur); fill(drafted, drafts); fill(sent, back); fill(reopened, again);
+    fill(current, cur); fill(drafted, drafts); fill(sent, back); fill(reopened, again); fill(asked, open);
   }
   // A point about a ruling that has since been replaced or withdrawn is over, even before the next run says so.
   const live = (q?.findings ?? []).filter((f) => f.tokens.every((t) => current.has(t.rulingId)));
   const why = (f: Finding) =>
-    f.tokens.some((t) => drafted.has(t.assetId)) ? "a new draft is on To do; decide it there"
+    f.tokens.some((t) => asked.has(t.assetId)) ? "a question on it is waiting; decide it there"
+      : f.tokens.some((t) => drafted.has(t.assetId)) ? "a new draft is on To do; decide it there"
       : f.tokens.some((t) => sent.has(t.assetId)) ? "being redrafted"
       : f.check === "missing" ? "the AI Analyst is completing it" : null;
   const undecided = live.filter((f) => !done.has(f.key)).map((f) => ({ ...f, why: why(f) }));
   const open = undecided.filter((f) => !f.why).map(({ why: _, ...f }) => f);
   const left = (q?.sample ?? []).filter((s) => !done.has(`spot:${s.rulingId}`) && !reopened.has(s.rulingId)
-    && current.has(s.rulingId) && !drafted.has(s.assetId) && !sent.has(s.assetId));
+    && current.has(s.rulingId) && !asked.has(s.assetId) && !drafted.has(s.assetId) && !sent.has(s.assetId));
   const texts = new Map(left.length ? (await db.prepare(
     `SELECT r.id, r.deciding_question AS deciding, p.what, p.why, p.how, p.know FROM rulings r LEFT JOIN public_fields p ON p.ruling_id = r.id WHERE r.id IN (SELECT value FROM json_each(?))`,
   ).bind(JSON.stringify(left.map((s) => s.rulingId))).all<Texts & { id: string }>()).results.map((t) => [t.id, t]) : []);

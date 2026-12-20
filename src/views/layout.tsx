@@ -79,8 +79,10 @@ h1{font-size:22pt;margin:8px 0 16px;font-weight:700}h2{font-size:15pt;margin:0;f
 th[data-sortable]{cursor:pointer;user-select:none}th[data-sortable]:hover{color:var(--ink)}th[data-dir=asc]::after{content:" \\25B2";font-size:8pt}th[data-dir=desc]::after{content:" \\25BC";font-size:8pt}
 .acts{white-space:nowrap}.acts form.inline{display:inline;margin:0 0 0 6px}
 .src{display:inline-block;white-space:nowrap;font-size:10.5pt;font-weight:600;padding:3px 11px;border-radius:999px;border:1px solid var(--line-2);background:var(--card);color:var(--brand-ink);text-decoration:none}.src:hover{border-color:var(--brand);color:var(--ink)}
-.rulebox,.own-check{border:1px solid var(--line-2);border-radius:12px;padding:10px 16px;margin:12px 0}.rulebox p,.own-check p{margin:0 0 6px}.rulebox .lbl,.own-check .lbl{font-weight:700}.rulebox ul{margin:0 0 8px;padding:0;list-style:none}.rulebox li{margin:0 0 6px}
+.rulebox,.own-check{border:1px solid var(--line-2);border-radius:12px;padding:10px 16px;margin:12px 0}.rulebox p,.own-check p{margin:0 0 6px}.rulebox .lbl,.own-check .lbl,.qcard>.lbl{font-weight:700}.rulebox ul{margin:0 0 8px;padding:0;list-style:none}.rulebox li{margin:0 0 6px}
 .own-check ul{margin:0;padding:0;list-style:none}.own-check li{display:flex;gap:12px;align-items:baseline;margin:0 0 8px}.own-check li span{color:var(--soft);font-size:11pt}
+.answers{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:0 0 12px}.answer{display:flex;flex-direction:column;border:2px solid var(--line-2);border-radius:14px;padding:14px 16px;background:var(--card)}.answer p{margin:0 0 8px}.answer .an-label{font-weight:700;font-size:12.5pt}.answer button{margin-top:auto}
+.an-Halal{border-color:var(--halal)}.an-Doubtful{border-color:var(--doubt)}.an-Haram{border-color:var(--haram)}.an-Check{border-color:var(--check)}.none-fits summary{display:inline-block;cursor:pointer;font-weight:600;padding:8px 16px;border:1px solid var(--line-2);border-radius:10px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}
 .chip{font:inherit;font-size:11pt;cursor:pointer;padding:8px 14px;border-radius:10px;border:1.5px solid var(--line-2);background:var(--card);color:var(--ink);text-align:left}
 .chip:hover{border-color:var(--q);background:var(--q-bg)}

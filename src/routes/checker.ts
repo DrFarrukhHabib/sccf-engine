@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Bindings } from "../index";
 import { sameKey } from "./analyst";
 import { Refused } from "../review/approve";
-import { draftForCheck, recordCheck, uncheckedCount, uncheckedDrafts } from "../review/checker";
+import { CHECK_BATCH, copyForCheck, draftForCheck, questionForCheck, recordCheck, recordCopyCheck, recordQuestionCheck, uncheckedCopies, uncheckedCount, uncheckedDrafts, uncheckedQuestions } from "../review/checker";
 import { loadCatalog } from "../catalog/load";
 
 /**
@@ -18,8 +18,12 @@ checker.use("*", async (c, next) => {
   c.header("Cache-Control", "no-store");
 });
 
-/** Drafts not yet checked, oldest first, up to 25; `total` counts all of them. */
-checker.get("/queue", async (c) => c.json({ total: (await uncheckedCount(c.env.DB)).n, drafts: await uncheckedDrafts(c.env.DB) }));
+/** What is not yet checked, oldest first: questions, then drafts (up to 25 together), and copies (up to 15). `total` counts everything. */
+checker.get("/queue", async (c) => {
+  const db = c.env.DB;
+  const questions = await uncheckedQuestions(db);
+  return c.json({ total: (await uncheckedCount(db)).n, questions, drafts: await uncheckedDrafts(db, CHECK_BATCH - questions.length), copies: await uncheckedCopies(db) });
+});
 
 /** One draft in full: answers with their sources, briefing, public text, addresses, the Scholar's latest instruction. */
 checker.get("/drafts/:id", async (c) => {
@@ -35,10 +39,23 @@ checker.get("/catalog", async (c) => {
     .map(([k, checks]) => [k, checks.map(({ id, question, ifYes, ifNotFound, judgment }) => ({ id, question, ifYes, ifNotFound, judgment }))])) });
 });
 
-checker.post("/drafts/:id", async (c) => {
-  let body: Record<string, unknown>;
-  try { body = await c.req.json(); } catch { return c.json({ error: "Send a JSON body" }, 422); }
-  if (!body || typeof body !== "object") return c.json({ error: "Send a JSON body" }, 422);
-  try { return c.json(await recordCheck(c.env.DB, c.req.param("id"), body), 201); }
-  catch (e) { if (e instanceof Refused) return c.json({ error: e.message }, 422); throw e; }
+/** One question with its background, the research it shares, and each finished answer. */
+checker.get("/questions/:id", async (c) => {
+  const q = await questionForCheck(c.env.DB, c.req.param("id"));
+  return q ? c.json(q) : c.json({ error: "No such question" }, 404);
 });
+
+/** One copy check in full. */
+checker.get("/copies/:id", async (c) => {
+  const k = await copyForCheck(c.env.DB, c.req.param("id"));
+  return k ? c.json(k) : c.json({ error: "No such copy check" }, 404);
+});
+
+for (const [path, record] of [["/drafts/:id", recordCheck], ["/questions/:id", recordQuestionCheck], ["/copies/:id", recordCopyCheck]] as const)
+  checker.post(path, async (c) => {
+    let body: Record<string, unknown>;
+    try { body = await c.req.json(); } catch { return c.json({ error: "Send a JSON body" }, 422); }
+    if (!body || typeof body !== "object") return c.json({ error: "Send a JSON body" }, 422);
+    try { return c.json(await record(c.env.DB, c.req.param("id")!, body), 201); }
+    catch (e) { if (e instanceof Refused) return c.json({ error: e.message }, 422); throw e; }
+  });

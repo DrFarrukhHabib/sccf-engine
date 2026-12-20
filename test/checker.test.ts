@@ -115,7 +115,7 @@ describe("what the Scholar sees", () => {
     const tag = (v?: string) => String(CheckTag({ r: { check_verdict: v } })).replace(/<[^>]+>/g, "");
     expect([tag("passed"), tag("attention"), tag()]).toEqual(["✓ Checked", "The Checker found a problem", "Not checked yet"]);
     const after = (d: number) => new Date(Date.parse(CHECKER_OPENED) + d * 864e5);
-    expect((await checkerCheck(db, after(9))).reason).toBe("Every waiting draft has been checked.");
+    expect((await checkerCheck(db, after(9))).reason).toBe("Everything waiting has been checked.");
     await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES ('CK-old', 'CK-2', '1.0', 'Halal', 'H1', '2026-12-18T00:00:00Z')").run();
     expect((await checkerCheck(db, after(1))).level).toBe("green");
     expect((await checkerCheck(db, after(3))).level).toBe("amber");

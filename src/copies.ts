@@ -286,8 +286,9 @@ export async function recordSurvey(db: D1Database, b: { assetId?: string; found?
 /** Checks waiting for the Scholar, with the facts and the original's name, oldest first. */
 export async function waitingChecks(db: D1Database) {
   return (await db.prepare(
-    `SELECT k.*, c.name, c.ticker, CASE WHEN c.is_native = 1 THEN 'native' ELSE c.kind END AS kind, c.original_asset_id, a.name AS original_name, a.ticker AS original_ticker
-     FROM copy_checks k JOIN copies c ON c.id = k.copy_id JOIN assets a ON a.id = c.original_asset_id
+    `SELECT k.*, c.name, c.ticker, CASE WHEN c.is_native = 1 THEN 'native' ELSE c.kind END AS kind, c.original_asset_id, a.name AS original_name, a.ticker AS original_ticker,
+       v.verdict AS check_verdict, v.summary AS check_summary, v.problems AS check_problems, v.at AS check_at
+     FROM copy_checks k JOIN copies c ON c.id = k.copy_id JOIN assets a ON a.id = c.original_asset_id LEFT JOIN copy_reviews v ON v.check_id = k.id
      WHERE NOT EXISTS (SELECT 1 FROM copy_decisions d WHERE d.check_id = k.id) ORDER BY k.created_at`,
   ).all<Record<string, any>>()).results;
 }
@@ -298,16 +299,16 @@ export async function decidedChecks(db: D1Database) {
     `SELECT d.decision, d.note, d.own_asset_id, d.at, c.id AS copy_id, c.name, c.ticker, CASE WHEN c.is_native = 1 THEN 'native' ELSE c.kind END AS kind, c.original_asset_id, a.name AS original_name,
        k.backing_held_by, k.backing_name, k.chain_ids
      FROM copy_decisions d JOIN copies c ON c.id = d.copy_id JOIN copy_checks k ON k.id = d.check_id JOIN assets a ON a.id = c.original_asset_id
-     ORDER BY d.id DESC`,
+     WHERE d.by_whom != 'The Checker' ORDER BY d.id DESC`,
   ).all<Record<string, any>>()).results;
 }
 
 /**
  * Approves, in one go, every waiting check whose facts point plainly to "same as the original" (bridge contract or
- * issuer, verifiable, no added feature). Custodial or unclear checks are never included. Two queries, however many.
+ * issuer, verifiable, no added feature) and that the Checker passed. Custodial or unclear checks are never included. Two queries, however many.
  */
 export async function approveSuggested(db: D1Database, by: string, now = new Date().toISOString()): Promise<number> {
-  const plain = (await waitingChecks(db)).filter((k) => suggestion(k as CheckFacts).outcome === "inherits");
+  const plain = (await waitingChecks(db)).filter((k) => k.check_verdict === "passed" && suggestion(k as CheckFacts).outcome === "inherits");
   if (plain.length === 0) return 0;
   await db.batch(plain.map((k) => db.prepare("INSERT OR IGNORE INTO copy_decisions (check_id, copy_id, decision, by_whom, at) VALUES (?, ?, 'inherits', ?, ?)")
     .bind(k.id, k.copy_id, by, now)));

@@ -19,7 +19,7 @@ Base URL: `https://sccf-engine.doctorfarrukhhabib.workers.dev/analyst`. In the S
 | `POST /drafts` | Submit one review (below). The engine derives the outcome, builds the public card and stores a draft. |
 | `GET /answers` | The Scholar's answers you have not yet acted on: `[{id, asset_id, name, ticker, ruling_id, question, answer, latestRulingId}]`. `name` and `ticker` identify the token. `latestRulingId` is the token's newest ruling: put it in `supersedes` when you redraft. |
 | `POST /questions/:id/applied` | Mark an answer as acted on, once you have done what it says. |
-| `POST /questions` | A question for the Scholar: `{assetId, question, about, facts, notFound, rule, places, options}`. One per token at a time: while one waits, another on the same token is refused (409); go on to the next token. See "Asking the Scholar". |
+| `POST /questions` | A question for the Scholar: `{assetId, question, about, facts, notFound, rule, places, draft, options}`: the question with a finished ruling for each answer. The reply says which result each answer leads to. One per token at a time: while one waits, another on the same token is refused (409), and so is a draft; go on to the next token. See "Asking the Scholar". |
 | `POST /events` | Log a `First`, `Re-review`, `Trigger`, `Migration` or `Note` event. |
 | `GET /report?days=7` | The week's work in numbers (drafts, approvals, refusals, questions, wave and backfill progress). Used by the weekly check-in. |
 | `POST /copies` | Submit a copy check (see "Copies"). Returns `{copyId, checkId}`. |
@@ -30,18 +30,18 @@ Base URL: `https://sccf-engine.doctorfarrukhhabib.workers.dev/analyst`. In the S
 
 ## Start of every run: the Scholar's answers
 
-Before any new work, `GET /answers`. For each answer, do what it says: usually submit a fresh draft for that token that follows the answer, with `supersedes` = its `latestRulingId`, or log a `Note` event if nothing needs to change. For the check the answer decides, cite the answer itself as the source: `sourceUrl: "scholar-answer:<question id>"`. Then `POST /questions/:id/applied`. The Scholar's answer is final for that token; never argue it back. An answer to "Reopened by the Scholar" or "Returned by the Scholar" always needs a fresh full draft of that token that follows his note, even if the ruling is unchanged. (If you forget `supersedes`, the engine links the draft to the token's open draft itself.)
+Before any new work, `GET /answers`. For each answer, do what it says: usually submit a fresh draft for that token that follows the answer (an answer he chose from your finished ones is already published and does not appear here), with `supersedes` = its `latestRulingId`, or log a `Note` event if nothing needs to change. For the check the answer decides, cite the answer itself as the source: `sourceUrl: "scholar-answer:<question id>"`. Then `POST /questions/:id/applied`. The Scholar's answer is final for that token; never argue it back. An answer to "Reopened by the Scholar" or "Returned by the Scholar" always needs a fresh full draft of that token that follows his note, even if the ruling is unchanged. (If you forget `supersedes`, the engine links the draft to the token's open draft itself.)
 
 **Redrafts come before everything else.** Then `GET /queue` and work through its `redrafts` list: each is a token the Scholar returned or reopened, or the Checker returned, with the `note`. Submit a fresh full draft (full research standard, briefing, public fields and `networks`) that follows the note, with `supersedes` = the entry's `supersedes`, then mark its question applied. A token stays on `redrafts` until a newer draft is accepted: marking the answer applied, or logging a note, does not remove it. Finish every redraft before starting the batch, even if the batch must be smaller that night. If a redraft is refused, fix it and resubmit in the same run; if you cannot, say so in the final summary with the reason.
 
-**Returns from the Checker.** The Checker is a second AI that opens the sources of your drafts after your run. A note that begins "Returned by the Checker" lists what it found wrong. It is not an answer of the Scholar: never cite it as a source. Open the pages again and correct what is wrong; where you are sure the draft was right, keep your answer and cite the exact page that shows it. Anything in the note quoted as the Scholar's instruction still binds you.
+**Returns from the Checker.** The Checker is a second AI that opens the sources of your drafts, questions and copy checks after your run, before the Scholar sees them. A returned question is closed: correct it and ask it again in full, with its finished answers. A returned copy check is in `copies.returned`. A note that begins "Returned by the Checker" lists what it found wrong. It is not an answer of the Scholar: never cite it as a source. Open the pages again and correct what is wrong; where you are sure the draft was right, keep your answer and cite the exact page that shows it. Anything in the note quoted as the Scholar's instruction still binds you.
 
 **Then copies and wrapped tokens, still before the batch, every run.** These belong to the start of the run, whatever order the task's own step list gives, because the protocol cannot support these tokens until they are done. From the same `GET /queue`:
 
 1. `copies.returned`, then every entry in `copies.priority`: submit each copy check as "Copies (token identity)" below describes.
 2. `wrapLinks.unlinked`: propose each original as "Wrapped tokens and their originals" below describes.
 
-If an entry cannot be done (for example the copy does not exist on the listed chains), raise a question for the Scholar saying why, instead of leaving it. If these take long, make the batch smaller that night. The engine checks every morning that these lists are moving and alerts the Scholar when they are not. In the final summary, say how many copies and links you submitted and how many are left.
+If an entry cannot be done (for example the copy does not exist on the listed chains), raise a question for the Scholar saying why (with `noRuling`), instead of leaving it. If these take long, make the batch smaller that night. The engine checks every morning that these lists are moving and alerts the Scholar when they are not. In the final summary, say how many copies and links you submitted and how many are left.
 
 ## Asking the Scholar
 
@@ -53,9 +53,25 @@ The Scholar is an expert in Shariah, not in crypto, and the token is new to him.
 - `notFound`: what you looked for and could not find, one short item each.
 - `rule`: `{checkId, explanation}`. `checkId` is the catalog question in doubt; the desk shows its exact wording. `explanation` is one to three plain sentences: what the rulebook says on this point, and how his answer changes the result. Example: "A game whose core is gambling is Haram. If betting is only one optional feature, the token stays Halal and users are told to avoid the betting." Leave out `checkId` only when no catalog question is involved.
 - `places`: one to five pages where he can check the point himself: `{label, url, lookFor}`. Always include the official website or the white paper when one exists. `lookFor` says where on the page and what to look for, for example "Section 5, Token uses: the line on betting".
-- `options`: two to five answers he can pick with one click, each naming the result in plain words with its code (e.g. "UTIL: Halal with a use condition (H2)").
+- `draft` and `options`: the finished answers, described next.
 
-Avoid technical words. When one is needed (staking, governance, perpetual futures, liquidity pool), explain it in a few words the first time: "staking (locking coins to help run the network, for a reward)". Do not put your reasoning about catalog rows in the question; the options carry it.
+**Finished answers.** He decides once. So send, with the question, a complete ruling for every answer he can choose: the one he picks is published at once, word for word. Do not also submit a draft of that token: the question takes its place.
+
+- `draft`: everything the answers share, exactly as for `POST /drafts`: `section`, `answers` (every check except the one in doubt), `evidence`, `confidence`, `networks`, `briefing` (without `reasoning`), `publicFields` with at least `what`, and `rewards`, `company`, `metal`, `underlyingAssetId` or `supersedes` where they apply. The full research standard applies.
+- `options`: two or three answers, each:
+  - `label`: the answer in plain words, as he would say it ("Only a side feature"), with no code.
+  - `answers`: how this choice answers the check in doubt, for example `{"GAME-1": "no"}`. The engine cites his answer as the source.
+  - `publicFields`: its own `why` and `how` (and `know` if needed), finished and ready for users. They must fit this result and no other.
+  - `reasoning`: two or three sentences on why the rulebook gives this result.
+  - `codes`, `section`, `evidence`, `feature`, `company` or `metal` only where this answer differs from `draft`.
+
+Offer only answers a careful scholar could really choose. When a fact could not be found, one answer is usually "It cannot be known" (`not_found`). The engine derives each result itself and returns it: if one is not what you meant, the label and the answer disagree, so log a `Note` event and say it in your final summary. If nothing offered fits, he writes a note and you prepare the token again.
+
+**Questions that decide no ruling** (a copy that does not exist, a list entry that cannot be done): send `noRuling` with the reason, leave out `draft`, and give `options` as plain strings, or none.
+
+An old question without finished answers may still be waiting; its answer reaches you through `GET /answers` as before.
+
+Avoid technical words. When one is needed (staking, governance, perpetual futures, liquidity pool), explain it in a few words the first time: "staking (locking coins to help run the network, for a reward)". Do not put your reasoning about catalog rows in the question; each option's `reasoning` carries it.
 
 ## Choosing the batch
 
@@ -93,7 +109,7 @@ Re-reviews in `reReviews` come after the batch, up to 15 per run. The wave is fr
 10. **Metal** (gold and silver tokens only). Every draft through the GOLD table must send `metal`: `"gold"` or `"silver"`, the metal behind the token. The engine refuses the draft without it.
 11. **Submit** `POST /drafts` with `{assetId, section, answers, evidence, rewards, codes, confidence, publicFields, briefing, networks, company, metal, cardUrl, supersedes}` (`supersedes` = the earlier ruling id for a re-review). If the engine answers 409 ("already drafted and confirmed in this run"), that token is done: do not resubmit it, move on. This happens when the same token is on both the batch and the backfill list.
 
-If the engine answers `422` because the table routes elsewhere (for example FIAT-2 to CRYPTO), submit the routed table. If it says no status could be derived, raise a question.
+If the engine answers `422` because the table routes elsewhere (for example FIAT-2 to CRYPTO), submit the routed table. If it says no status could be derived, raise a question with finished answers.
 
 ## Copies (token identity)
 
@@ -188,7 +204,7 @@ Kept for the record; used only when a run is explicitly called a pilot. The pilo
 
 1. `GET /queue`. Take the first 15 entries of `firstReviews`, in the order given. If fewer than 15, take them all and say so.
 2. Log one `Note` event per token before you start it: `{assetId, type: "Note", detail: "Pilot start <ISO time>"}`.
-3. Review each token as in "One review" and submit `POST /drafts`. If the engine refuses a draft, fix what it names and resubmit once; if it still refuses, raise a question with the error text and move on.
+3. Review each token as in "One review" and submit `POST /drafts`. If the engine refuses a draft, fix what it names and resubmit once; if it still refuses, raise a question with `noRuling` giving the error text, and move on.
 4. After each token, log one `Note` event: `detail: "Pilot usage: <minutes> min, <n> web searches, <n> page fetches, <n> engine calls, result <status code or error>"`.
 5. Finish with a table in your summary: asset id, name, class, derived status and code, sent to Scholar (yes/no), minutes, searches, fetches. Then list every question raised.
 

@@ -167,10 +167,10 @@ export const CHECKER_OPENED = "2026-12-20T00:00:00Z";
 export async function checkerCheck(db: D1Database, now: Date): Promise<Check> {
   const base = { id: "draftcheck", label: "Checker" };
   const { n, oldest } = await uncheckedCount(db);
-  if (!n || !oldest) return { ...base, level: "green", reason: "Every waiting draft has been checked." };
+  if (!n || !oldest) return { ...base, level: "green", reason: "Everything waiting has been checked." };
   const from = Date.parse(oldest) > Date.parse(CHECKER_OPENED) ? oldest : CHECKER_OPENED;
   const days = hoursSince(from, now) / 24;
-  const drafts = `${n} ${n === 1 ? "draft" : "drafts"}`;
+  const drafts = `${n} ${n === 1 ? "item" : "items"} (drafts, questions, copies)`;
   if (days <= STUCK_AMBER_DAYS) return { ...base, level: "green", reason: `${drafts} waiting to be checked, none for more than 2 days.` };
   const level: Level = days > STUCK_RED_DAYS ? "red" : "amber";
   return { ...base, level, reason: `${drafts} not checked yet, the oldest for over ${level === "red" ? STUCK_RED_DAYS : STUCK_AMBER_DAYS} days.` };
