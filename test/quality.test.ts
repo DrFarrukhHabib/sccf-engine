@@ -98,18 +98,23 @@ describe("what is not a problem", () => {
 });
 
 describe("the Scholar's decisions", () => {
-  it("an accepted point does not come back; wrong-or-missing points are accepted one at a time only; no ruling changes", async () => {
+  it("an accepted point does not come back; a token has one row; no ruling changes", async () => {
     const before = await db.prepare("SELECT COUNT(*) AS n FROM signatures").first();
     await runQuality(db);
     expect((await dataCheck(db, new Date())).level).toBe("amber");
-    const key = (await qualityView(db)).open.find((f) => f.check === "coingecko")!.key;
-    await decideQuality(db, { key }, "Shariah Scholar");
-    await expect(decideQuality(db, { key }, "Shariah Scholar")).rejects.toThrow(/no longer open/);
-    await expect(decideQuality(db, { check: "missing" }, "Shariah Scholar")).rejects.toThrow();
-    await decideQuality(db, { check: "unrecorded" }, "Shariah Scholar");
+    const first = await qualityView(db);
+    // Every token appears in one row only, with all its points: CODE has two.
+    const shown = first.rows.flatMap((r) => r.tokens.map((t) => t.assetId));
+    expect(new Set(shown).size).toBe(shown.length);
+    const row = first.rows.find((r) => r.tokens[0].assetId === "CODE")!;
+    expect(row.points.map((p) => p.check).sort()).toEqual(["code", "unrecorded"]);
+    // Missing parts are the AI Analyst's work, not a question to the Scholar.
+    expect(first.handled.find((f) => f.check === "missing")!.why).toBe("the AI Analyst is completing it");
+    await decideQuality(db, { row: row.id }, "Shariah Scholar");
+    await expect(decideQuality(db, { row: row.id }, "Shariah Scholar")).rejects.toThrow(/no longer open/);
     const v = await qualityView(db);
-    expect(v.open.some((f) => f.check === "unrecorded" || f.key === key)).toBe(false);
-    expect(v.accepted.length).toBe(6);
+    expect(v.rows.some((r) => r.id === row.id)).toBe(false);
+    expect(v.accepted.length).toBe(2);
     expect(await db.prepare("SELECT COUNT(*) AS n FROM signatures").first()).toEqual(before);
   });
 
@@ -125,7 +130,7 @@ describe("the Scholar's decisions", () => {
     const html = String(QualityPage({ v: await qualityView(db) }));
     expect(html).not.toContain(`name="spot" value="${a.sample[0].rulingId}"`);
     expect(html).toContain(`name="spot" value="${a.sample[1].rulingId}"`);
-    expect(html).toContain("Wrong or missing");
+    expect(html).toContain("Points for you");
   });
 
   it("a ruling sent for redrafting leaves the spot-check and the open points, and no other takes its place", async () => {
@@ -133,20 +138,33 @@ describe("the Scholar's decisions", () => {
     const [a, b] = v.left;
     await reopen(db, a.rulingId, "Check again", false);
     await reopen(db, b.rulingId, "Wrong result", true);
-    const point = v.open.find((f) => f.check === "missing")!;
+    const point = v.open.find((f) => f.check === "low")!;
     await reopen(db, point.tokens[0].rulingId, "Add the text", false);
     for (const again of [false, true]) {
       if (again) await runQuality(db);
       const w = await qualityView(db);
-      expect(w.left).toHaveLength(v.left.length - 2);
+      expect(w.left.map((s) => s.rulingId)).toEqual(v.left.map((s) => s.rulingId).filter((id) => ![a.rulingId, b.rulingId, point.tokens[0].rulingId].includes(id)));
       expect(w.left.some((s) => s.rulingId === a.rulingId || s.rulingId === b.rulingId)).toBe(false);
       expect(w.open.some((f) => f.key === point.key)).toBe(false);
-      expect(w.redrafting.some((f) => f.key === point.key)).toBe(true);
+      expect(w.handled.find((f) => f.key === point.key)!.why).toBe("being redrafted");
     }
     const html = String(QualityPage({ v: await qualityView(db) }));
-    expect(html).toContain("Being redrafted");
-    expect(html).toContain(`action="/desk/rulings/${v.left[2].rulingId}/reopen"`);
+    expect(html).toContain("Nothing for you to do here");
+    expect(html).toContain(`action="/desk/rulings/${(await qualityView(db)).left[0].rulingId}/reopen"`);
     expect(html).toContain("Read the ruling");
+  });
+
+  it("a token with a draft on To do is not asked about here, cannot be reopened, and its old points end with the new ruling", async () => {
+    const at = (await qualityView(db)).open.find((f) => f.check === "coingecko")!;
+    const { assetId, rulingId } = at.tokens[0];
+    await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES ('ONE-new', ?, '1.0', 'Doubtful', 'D1', '2026-12-30T00:00:00Z')").bind(assetId).run();
+    let v = await qualityView(db);
+    expect(v.open.some((f) => f.key === at.key)).toBe(false);
+    expect(v.handled.find((f) => f.key === at.key)!.why).toMatch(/decide it there/);
+    await expect(reopen(db, rulingId, "Change it", false)).rejects.toThrow(/already waiting on To do/);
+    await db.prepare("INSERT INTO signatures (ruling_id, role, by_whom, at) VALUES ('ONE-new', 'approved', 'Shariah Scholar', '2026-12-30T01:00:00Z')").run();
+    v = await qualityView(db); // no new run yet
+    expect([...v.open, ...v.handled].some((f) => f.key === at.key)).toBe(false);
   });
 
   it("runs on its own cron", async () => {

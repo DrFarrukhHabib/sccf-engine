@@ -296,6 +296,10 @@ describe("analyst door", () => {
   });
 
   it("with no market ranks yet, the queue falls back to register order", async () => {
+    // A token whose question still waits for the Scholar is not offered again; once he answers, it is.
+    const before = (await (await call("/analyst/queue")).json()) as any;
+    expect(before.firstReviews.map((a: any) => a.id)).not.toContain("SCCF-0200");
+    await db.prepare("UPDATE questions SET answer = 'x', answered_at = '2026-11-01', applied = 1 WHERE answer IS NULL AND asset_id = 'SCCF-0200'").run();
     const body = (await (await call("/analyst/queue")).json()) as any;
     expect(body.firstReviews.map((a: any) => a.id)).toEqual(["SCCF-0200", "SCCF-0201", "SCCF-0202", "SCCF-0203"]);
   });

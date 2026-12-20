@@ -876,3 +876,19 @@ describe("withdrawn and reopened tokens on the desk", () => {
     expect(sec).toContain("Check the website again (still public meanwhile)");
   });
 });
+
+describe("one question per token", () => {
+  it("two open questions on a token are shown as one, and one answer closes both", async () => {
+    await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('SCCF-0971', 'Twice Asked', 'TWA', 'UTIL')").run();
+    for (const [id, at] of [["Q-old", "2026-12-19T22:00:00Z"], ["Q-new", "2026-12-20T22:00:00Z"]])
+      await db.prepare("INSERT INTO questions (id, asset_id, question, created_at) VALUES (?, 'SCCF-0971', ?, ?)").bind(id, `Wording ${id}`, at).run();
+    for (const p of ["/desk/queue", "/desk/questions"]) {
+      const html = await (await desk(p)).text();
+      expect(html).toContain("/desk/questions/Q-new/answer");
+      expect(html).not.toContain("/desk/questions/Q-old/answer");
+    }
+    await desk("/desk/questions/Q-new/answer", form({ answer: "Use UTIL" }));
+    const { results } = await db.prepare("SELECT id, answer, applied FROM questions WHERE asset_id = 'SCCF-0971' ORDER BY id").all();
+    expect(results).toEqual([{ id: "Q-new", answer: "Use UTIL", applied: 0 }, { id: "Q-old", answer: "Use UTIL", applied: 1 }]);
+  });
+});

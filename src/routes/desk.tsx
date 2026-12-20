@@ -58,7 +58,8 @@ const OPEN_QUESTIONS = `SELECT q.id, q.asset_id, a.name AS asset_name, q.questio
     (SELECT d.summary FROM draft_checks d WHERE d.asset_id = q.asset_id AND d.verdict = 'attention'
        AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = d.ruling_id) AND NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = d.ruling_id)
      ORDER BY d.at DESC LIMIT 1) AS check_summary
-  FROM questions q LEFT JOIN assets a ON a.id = q.asset_id WHERE q.answer IS NULL`;
+  FROM questions q LEFT JOIN assets a ON a.id = q.asset_id WHERE q.answer IS NULL
+    AND NOT EXISTS (SELECT 1 FROM questions m WHERE m.answer IS NULL AND m.asset_id = q.asset_id AND (m.created_at > q.created_at OR (m.created_at = q.created_at AND m.rowid > q.rowid)))`;
 
 export function createDesk(opts: DeskOptions = {}) {
   const desk = new Hono<{ Bindings: Bindings; Variables: { scholar: string } }>();
@@ -247,12 +248,18 @@ export function createDesk(opts: DeskOptions = {}) {
       `SELECT q.id, q.asset_id, a.name AS asset_name, q.question, q.context, q.options_json AS options, q.answer, q.answered_at, q.applied
        FROM questions q LEFT JOIN assets a ON a.id = q.asset_id WHERE q.question NOT LIKE 'Returned by the Checker%' ORDER BY q.created_at`,
     ).all<Record<string, any>>();
-    return c.html(<QuestionsPage open={results.filter((q) => q.answer == null)} answered={results.filter((q) => q.answer != null)} />);
+    return c.html(<QuestionsPage open={results.filter((q) => q.answer == null && !results.some((m) => m.answer == null && m.asset_id && m.asset_id === q.asset_id && (m.created_at > q.created_at || (m.created_at === q.created_at && results.indexOf(m) > results.indexOf(q)))))} answered={results.filter((q) => q.answer != null)} />);
   });
 
   desk.post("/questions/:id/answer", act(async (db, id, f) => {
     if (!f.answer?.trim()) throw new Refused("An answer is required");
-    await db.prepare("UPDATE questions SET answer = ?, answered_at = ? WHERE id = ? AND answer IS NULL").bind(f.answer.trim(), new Date().toISOString(), id).run();
+    const at = new Date().toISOString();
+    // A token is asked about once: an older open question on the same token is closed with the same answer.
+    await db.batch([
+      db.prepare(`UPDATE questions SET answer = ?1, answered_at = ?2, applied = 1 WHERE answer IS NULL AND id != ?3
+        AND asset_id = (SELECT asset_id FROM questions WHERE id = ?3 AND answer IS NULL)`).bind(f.answer.trim(), at, id),
+      db.prepare("UPDATE questions SET answer = ?, answered_at = ? WHERE id = ? AND answer IS NULL").bind(f.answer.trim(), at, id),
+    ]);
   }, "/desk/questions"));
 
   desk.get("/rules", async (c) => {

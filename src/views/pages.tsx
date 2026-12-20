@@ -8,7 +8,7 @@ import { Layout, Section, Status } from "./layout";
 import { ANALYST_SCHEDULE_TEXT, dubaiTime, nextAnalystRun } from "../schedule";
 import { chainIdFor, SWAP_CHAINS } from "../chains";
 import { suggestion, type CheckFacts } from "../copies";
-import { CHECKS, type CheckKey, type Finding, type QualityView, type TokenRef } from "../quality";
+import { CHECKS, type QualityView, type TokenRef } from "../quality";
 import { DETAIL_FIELDS } from "../details";
 
 /** A link target only if it is a plain web address; anything else (a script link) is never made clickable. */
@@ -849,35 +849,6 @@ const RedraftHere = ({ id, back }: { id: string; back: string }) => (
 
 /** What the daily data check found, grouped by check, with the spot-check list. */
 export const QualityPage = ({ v }: { v: QualityView }) => {
-  const groups = (level: "fix" | "look") => (Object.keys(CHECKS) as CheckKey[]).filter((k) => CHECKS[k].level === level)
-    .map((k) => ({ k, list: v.open.filter((f) => f.check === k) })).filter((g) => g.list.length > 0);
-  const Group = ({ k, list }: { k: CheckKey; list: Finding[] }) => (
-    <details id={k} open={list.length <= 10}>
-      <summary><b>{CHECKS[k].title}</b> <span class="count">{list.length}</span></summary>
-      <p class="muted" style="margin:6px 0">{CHECKS[k].help}</p>
-      <table>
-        <thead><tr><th>Token</th><th>What was found</th><th></th></tr></thead>
-        <tbody>{list.map((f) => (
-          <tr>
-            <td class="token">{f.tokens.map((t) => <div><TokenLink t={t} /></div>)}</td>
-            <td>{f.detail}{f.tokens.length === 1 && <RedraftHere id={f.tokens[0].rulingId} back={`/desk/quality#${k}`} />}</td>
-            <td class="acts"><form method="post" action="/desk/quality/decide" class="inline">
-              <input type="hidden" name="key" value={f.key} /><input type="hidden" name="back" value={`/desk/quality#${k}`} />
-              <button class="ghost" title="Records that you have seen this and it is right. The ruling does not change.">This is fine</button>
-            </form></td>
-          </tr>
-        ))}</tbody>
-      </table>
-      {CHECKS[k].level === "look" && list.length > 1 && (
-        <form method="post" action="/desk/quality/decide" style="margin:8px 0">
-          <input type="hidden" name="check" value={k} />
-          <button class="ghost">All {list.length} are fine</button>
-        </form>
-      )}
-    </details>
-  );
-  const fix = groups("fix"), look = groups("look");
-  const total = (gs: { list: Finding[] }[]) => gs.reduce((n, g) => n + g.list.length, 0);
   const left = v.left;
   return (
     <Layout title="Data check" active="/desk/library">
@@ -886,13 +857,29 @@ export const QualityPage = ({ v }: { v: QualityView }) => {
         <p>{v.q ? <>Last run: <b>{dubaiTime(v.q.at)}</b> (Dubai), {v.q.rulings} published rulings.</> : "It has not run yet."}</p>
         <form method="post" action="/desk/quality/run"><button>Check now</button></form>
       </Section>
-      <Section id="fix" cls="s-q" num="1" title="Wrong or missing" count={total(fix)}>
-        {fix.length === 0 ? <p class="empty">Nothing here.</p> : fix.map((g) => <Group {...g} />)}
+      <Section id="points" cls="s-q" num="1" title="Points for you" count={v.rows.length}
+        hint="One row per token, with everything found about it. Two choices: “This is fine” (the points do not come back unless the token gets a new ruling), or send it back for a new draft.">
+        {v.rows.length === 0 ? <p class="empty">Nothing here.</p> : (
+          <table>
+            <thead><tr><th>Token</th><th>What was found</th><th></th></tr></thead>
+            <tbody>{v.rows.map((r) => (
+              <tr>
+                <td class="token">{r.tokens.map((t) => <div><TokenLink t={t} /></div>)}</td>
+                <td>
+                  {r.points.map((f) => <p style="margin:0 0 6px"><span class={CHECKS[f.check].level === "fix" ? "flag" : "muted"}>{CHECKS[f.check].title}</span><br />{f.detail} <span class="muted">{CHECKS[f.check].help}</span></p>)}
+                  {r.tokens.length === 1 ? <RedraftHere id={r.tokens[0].rulingId} back="/desk/quality#points" />
+                    : <span class="muted">If one of them is wrong, open it and send that one back.</span>}
+                </td>
+                <td class="acts"><form method="post" action="/desk/quality/decide" class="inline">
+                  <input type="hidden" name="row" value={r.id} /><input type="hidden" name="back" value="/desk/quality#points" />
+                  <button class="ghost" title="Records that you have seen these points and the ruling is right. The ruling does not change.">This is fine</button>
+                </form></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        )}
       </Section>
-      <Section id="look" cls="s-chg" num="2" title="Worth a look" count={total(look)} hint="These may well be right. Press “This is fine” and a point does not come back, unless the token gets a new ruling.">
-        {look.length === 0 ? <p class="empty">Nothing here.</p> : look.map((g) => <Group {...g} />)}
-      </Section>
-      <Section id="spot" cls="s-ok" num="3" title="Your spot-check" count={left.length}
+      <Section id="spot" cls="s-ok" num="2" title="Your spot-check" count={left.length}
         hint="A fixed sample of older rulings, across the three results. Read each one here, or open it for the full review. Either button takes it off this list.">
         {!v.q || left.length === 0 ? <p class="empty">{v.q?.sample.length ? "All done." : "Nothing here."}</p> : (
           <table><tbody>{left.map((t) => (
@@ -915,9 +902,9 @@ export const QualityPage = ({ v }: { v: QualityView }) => {
           ))}</tbody></table>
         )}
       </Section>
-      {v.redrafting.length > 0 && (
-        <Section cls="s-wait" title="Being redrafted" count={v.redrafting.length} hint="You sent these back. Nothing to do here: each point goes away when the new ruling is approved.">
-          <ul>{v.redrafting.map((f) => <li>{CHECKS[f.check].title}: {f.tokens.map((t) => `${t.name} (${t.ticker})`).join(", ")}</li>)}</ul>
+      {v.handled.length > 0 && (
+        <Section cls="s-wait" title="Nothing for you to do here" count={v.handled.length} hint="These points are already being dealt with elsewhere, and go away by themselves.">
+          <ul>{v.handled.map((f) => <li>{f.tokens.map((t) => `${t.name} (${t.ticker})`).join(", ")}: {f.why}. <span class="muted">{CHECKS[f.check].title}.</span></li>)}</ul>
         </Section>
       )}
       {v.accepted.length > 0 && (

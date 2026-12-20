@@ -19,7 +19,7 @@ Base URL: `https://sccf-engine.doctorfarrukhhabib.workers.dev/analyst`. In the S
 | `POST /drafts` | Submit one review (below). The engine derives the outcome, builds the public card and stores a draft. |
 | `GET /answers` | The Scholar's answers you have not yet acted on: `[{id, asset_id, name, ticker, ruling_id, question, answer, latestRulingId}]`. `name` and `ticker` identify the token. `latestRulingId` is the token's newest ruling: put it in `supersedes` when you redraft. |
 | `POST /questions/:id/applied` | Mark an answer as acted on, once you have done what it says. |
-| `POST /questions` | A question for the Scholar: `{assetId, question, about, facts, notFound, options}`. See "Asking the Scholar". |
+| `POST /questions` | A question for the Scholar: `{assetId, question, about, facts, notFound, options}`. One per token at a time: while one waits, another on the same token is refused (409); go on to the next token. See "Asking the Scholar". |
 | `POST /events` | Log a `First`, `Re-review`, `Trigger`, `Migration` or `Note` event. |
 | `GET /report?days=7` | The week's work in numbers (drafts, approvals, refusals, questions, wave and backfill progress). Used by the weekly check-in. |
 | `POST /copies` | Submit a copy check (see "Copies"). Returns `{copyId, checkId}`. |

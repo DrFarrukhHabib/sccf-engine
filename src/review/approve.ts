@@ -112,6 +112,13 @@ export async function withdraw(db: D1Database, rulingId: string, note: string): 
     .run();
 }
 
+/** A draft (alias r) that still waits for the Scholar on To do. */
+export const WAITING_DRAFT = `NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = r.id AND s.role IN ('approved', 'standing'))
+  AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')
+  AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = r.id)
+  AND NOT EXISTS (SELECT 1 FROM rulings n JOIN signatures s ON s.ruling_id = n.id AND s.role IN ('approved', 'standing')
+    WHERE n.asset_id = r.asset_id AND n.created_at > r.created_at)`;
+
 /**
  * The Scholar reopens a published ruling with an instruction. The instruction is stored as an answered
  * question, so the AI Analyst picks it up first on its next run, redrafts the token following it and cites it.
@@ -123,6 +130,9 @@ export async function reopen(db: D1Database, rulingId: string, note: string, wit
   if (!text) throw new Refused("Reopening needs a note: what should the AI Analyst change or check?");
   const r = await getRuling(db, rulingId);
   if (!(await isPublic(db, r.id))) throw new Refused(`Ruling ${r.id} is not published, so it cannot be reopened`);
+  // Reopening now would put a second instruction against a draft that already answers the first.
+  if (await db.prepare(`SELECT 1 FROM rulings r WHERE r.asset_id = ? AND r.id != ? AND ${WAITING_DRAFT} LIMIT 1`).bind(r.asset_id, r.id).first())
+    throw new Refused("A new draft of this token is already waiting on To do. Decide it there: approve it, or return it with your note.");
   const at = now();
   await db.batch([
     ...(withdrawNow
