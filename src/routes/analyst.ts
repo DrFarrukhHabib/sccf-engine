@@ -440,10 +440,13 @@ async function unknownRefs(db: D1Database, assetId: unknown, rulingId: unknown, 
   return null;
 }
 
+const WEB_PAGE = /^https?:\/\/[^\s"'<>]+$/i;
+
 analyst.post("/questions", async (c) => {
   const b = await c.req.json<{
     assetId?: string; rulingId?: string; question?: string; about?: string;
     facts?: { text?: string; source?: string }[]; notFound?: string[]; options?: string[];
+    rule?: { checkId?: string; explanation?: string }; places?: { label?: string; url?: string; lookFor?: string }[];
   }>();
   const question = b.question?.trim() ?? "";
   if (!question) return c.json(fail("A question is required"), 422);
@@ -455,6 +458,19 @@ analyst.post("/questions", async (c) => {
     .filter((f) => f?.text?.trim())
     .map((f) => ({ text: f.text!.trim(), ...(f.source?.trim() ? { source: f.source.trim() } : {}) }));
   if (facts.length === 0) return c.json(fail("facts is required: at least one fact found, each {text, source}"), 422);
+  // The Scholar opens the pages himself before deciding, so every fact and every place to check must have one.
+  if (facts.some((f) => !WEB_PAGE.test(f.source ?? ""))) return c.json(fail("Every fact needs its `source`: the full web address (https://…) of the page that shows it. What has no page belongs in notFound"), 422);
+  const explanation = typeof b.rule?.explanation === "string" ? b.rule.explanation.trim() : "";
+  if (explanation.length < 30)
+    return c.json(fail("rule is required: {checkId, explanation}. `explanation` says in one to three plain sentences what the rulebook says on this point and why this question decides the result; the Scholar does not have the rulebook in front of him"), 422);
+  const checkId = b.rule?.checkId?.trim();
+  const check = checkId ? Object.values((await loadCatalog(c.env.DB, "1.0")).sections).flat().find((x) => x.id === checkId) : undefined;
+  if (checkId && !check) return c.json(fail(`rule.checkId ${checkId} is not a question in the rulebook; see GET /catalog`), 422);
+  // The wording is kept with the question, so it stays what the rulebook said when he was asked.
+  const rule = { ...(check ? { checkId: check.id, wording: check.question } : {}), explanation };
+  const places = (Array.isArray(b.places) ? b.places : []).map((p) => ({ label: String(p?.label ?? "").trim(), url: String(p?.url ?? "").trim(), lookFor: String(p?.lookFor ?? "").trim() }));
+  if (places.length < 1 || places.length > 5 || places.some((p) => !p.label || !WEB_PAGE.test(p.url) || p.lookFor.length < 10))
+    return c.json(fail("places is required: one to five pages where the Scholar can check the point himself, each {label, url, lookFor}. `label` names the page (\"White paper\"), `url` is its full web address, `lookFor` says where to look on it and for what"), 422);
   const notFound = (Array.isArray(b.notFound) ? b.notFound : []).map((n) => String(n).trim()).filter(Boolean);
   const options = Array.isArray(b.options) ? b.options.map((o) => String(o).trim()).filter(Boolean) : [];
   if (b.options && (options.length < 2 || options.length > 5)) return c.json(fail("Give 2 to 5 options, or none"), 422);
@@ -464,13 +480,15 @@ analyst.post("/questions", async (c) => {
   if (b.assetId) {
     const a = (await c.env.DB.prepare("SELECT name, ticker FROM assets WHERE id = ?").bind(b.assetId).first<{ name: string; ticker: string }>())!;
     if (!namesToken(a, [question, about, ...facts.map((f) => f.text), ...options])) return c.json(fail(wrongToken(b.assetId, a, "question")), 422);
+    const codes = (question.match(/\b(H[12]|D[1-5]|R[1-57]|S1|[A-Z]{2,6}-\d+)\b/g) ?? []).filter((x) => !`${a.name} ${a.ticker}`.includes(x));
+    if (codes.length) return c.json(fail(`Ask in plain words, without rulebook codes (${codes.join(", ")}). Codes belong in the options; the desk explains them there`), 422);
     // One question per token at a time: two could be answered differently.
     const asked = await c.env.DB.prepare("SELECT id, question FROM questions WHERE asset_id = ? AND answer IS NULL LIMIT 1").bind(b.assetId).first<{ id: string; question: string }>();
     if (asked) return c.json(fail(`A question on ${b.assetId} is already waiting for the Scholar (${asked.id}: "${asked.question}"). Do not ask again; go on to another token.`), 409);
   }
   const id = crypto.randomUUID();
   await c.env.DB.prepare("INSERT INTO questions (id, asset_id, ruling_id, question, context, options_json) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(id, b.assetId ?? null, b.rulingId ?? null, question, JSON.stringify({ about, facts, notFound }), options.length ? JSON.stringify(options) : null)
+    .bind(id, b.assetId ?? null, b.rulingId ?? null, question, JSON.stringify({ about, facts, notFound, rule, places }), options.length ? JSON.stringify(options) : null)
     .run();
   return c.json({ id }, 201);
 });

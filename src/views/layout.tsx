@@ -78,6 +78,9 @@ h1{font-size:22pt;margin:8px 0 16px;font-weight:700}h2{font-size:15pt;margin:0;f
 .ans-not_found{color:var(--muted);background:var(--card-2);border:1px dashed var(--line-2)}
 th[data-sortable]{cursor:pointer;user-select:none}th[data-sortable]:hover{color:var(--ink)}th[data-dir=asc]::after{content:" \\25B2";font-size:8pt}th[data-dir=desc]::after{content:" \\25BC";font-size:8pt}
 .acts{white-space:nowrap}.acts form.inline{display:inline;margin:0 0 0 6px}
+.src{display:inline-block;white-space:nowrap;font-size:10.5pt;font-weight:600;padding:3px 11px;border-radius:999px;border:1px solid var(--line-2);background:var(--card);color:var(--brand-ink);text-decoration:none}.src:hover{border-color:var(--brand);color:var(--ink)}
+.rulebox,.own-check{border:1px solid var(--line-2);border-radius:12px;padding:10px 16px;margin:12px 0}.rulebox p,.own-check p{margin:0 0 6px}.rulebox .lbl,.own-check .lbl{font-weight:700}.rulebox ul{margin:0 0 8px;padding:0;list-style:none}.rulebox li{margin:0 0 6px}
+.own-check ul{margin:0;padding:0;list-style:none}.own-check li{display:flex;gap:12px;align-items:baseline;margin:0 0 8px}.own-check li span{color:var(--soft);font-size:11pt}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}
 .chip{font:inherit;font-size:11pt;cursor:pointer;padding:8px 14px;border-radius:10px;border:1.5px solid var(--line-2);background:var(--card);color:var(--ink);text-align:left}
 .chip:hover{border-color:var(--q);background:var(--q-bg)}

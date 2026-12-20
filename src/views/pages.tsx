@@ -10,9 +10,7 @@ import { chainIdFor, SWAP_CHAINS } from "../chains";
 import { suggestion, type CheckFacts } from "../copies";
 import { CHECKS, type QualityView, type TokenRef } from "../quality";
 import { DETAIL_FIELDS } from "../details";
-
-/** A link target only if it is a plain web address; anything else (a script link) is never made clickable. */
-const safeUrl = (u: unknown): string | null => (typeof u === "string" && /^https?:\/\/[^\s"'<>]+$/i.test(u.trim()) ? u.trim() : null);
+import { Address, AnySource, CheckYourself, type Place, RichText, type Rule, RuleBox, safeUrl, SourceLink } from "./explain";
 
 type Row = Record<string, any>;
 
@@ -43,47 +41,57 @@ const CheckDetails = ({ r }: { r: Row }) => {
   return (
     <>
       <p><CheckTag r={r} />{r.check_at && <span class="muted"> {dubaiTime(r.check_at)}</span>}</p>
-      {r.check_summary && <p>{r.check_summary}</p>}
-      {problems.length > 0 && <ul>{problems.map((p) => <li><b>{p.where}:</b> {p.problem}{p.sourceUrl && /^https?:\/\//.test(p.sourceUrl) && <> <a href={p.sourceUrl} target="_blank" rel="noopener noreferrer">source</a></>}</li>)}</ul>}
+      {r.check_summary && <p><RichText text={r.check_summary} /></p>}
+      {problems.length > 0 && <ul>{problems.map((p) => <li><b>{p.where}:</b> <RichText text={p.problem} /> <SourceLink url={p.sourceUrl} /></li>)}</ul>}
     </>
   );
 };
 
-/** One open question: its options as buttons that fill the answer box, an Other choice, and Save. */
+interface QuestionBackground { about?: string; facts?: { text: string; source?: string }[]; notFound?: string[]; rule?: Rule; places?: Place[] }
+/** A question's background as data, or null for older plain text. */
+const backgroundOf = (context: string | null): QuestionBackground | null => {
+  if (!context?.trim().startsWith("{")) return null;
+  try { const s = JSON.parse(context) as QuestionBackground; return s?.about ? s : null; } catch { return null; }
+};
+
 /** A question's background: structured (what it is, facts found, not found) or older plain text kept line by line. */
 const QuestionContext = ({ context }: { context: string | null }) => {
   if (!context) return null;
-  let s: { about?: string; facts?: { text: string; source?: string }[]; notFound?: string[] } | null = null;
-  if (context.trim().startsWith("{")) { try { s = JSON.parse(context); } catch { s = null; } }
-  if (!s || !s.about) return <div class="ctx">{context.split(/\n+/).filter((l) => l.trim()).map((l) => <p>{l}</p>)}</div>;
+  const s = backgroundOf(context);
+  if (!s) return <div class="ctx">{context.split(/\n+/).filter((l) => l.trim()).map((l) => <p><RichText text={l} /></p>)}</div>;
   return (
     <div class="ctx">
-      <p class="lbl">What it is</p>
-      <p>{s.about}</p>
       {(s.facts ?? []).length > 0 && (
         <>
           <p class="lbl">Facts found</p>
-          <ul>{(s.facts ?? []).map((f) => <li>{f.text}{f.source && /^https?:\/\//.test(f.source) && <> <a href={f.source} target="_blank" rel="noopener">source</a></>}</li>)}</ul>
+          <ul>{(s.facts ?? []).map((f) => <li><RichText text={f.text} /> <SourceLink url={f.source} /></li>)}</ul>
         </>
       )}
       {(s.notFound ?? []).length > 0 && (
         <>
           <p class="lbl">Not found</p>
-          <ul>{(s.notFound ?? []).map((n) => <li>{n}</li>)}</ul>
+          <ul>{(s.notFound ?? []).map((n) => <li><RichText text={n} /></li>)}</ul>
         </>
       )}
     </div>
   );
 };
 
+/** One open question, in the order he needs it: the token, the question, the facts, the rule, the pages to check, then the answer. */
 export const QuestionBox = ({ q, back }: { q: Row; back?: string }) => {
   const options = optionsOf(q.options);
+  const b = backgroundOf(q.context);
+  // Older questions name no pages to check: their facts' own sources are listed, each with what it showed.
+  const places: Place[] = b?.places?.length ? b.places : (b?.facts ?? []).filter((f) => f.source).map((f) => ({ url: f.source!, lookFor: f.text }));
   return (
     <div class="card qcard">
       <p class="who">{q.asset_name ? `${q.asset_name} (${q.asset_id})` : q.asset_id ?? "General question"}</p>
       {q.check_summary && <p><span class="flag">The Checker found a problem with this token's draft</span> {q.check_summary}</p>}
+      {b?.about && <div class="ctx"><p class="lbl">What this token is</p><p><RichText text={b.about} /></p></div>}
       <p class="ask">{q.question}</p>
       <QuestionContext context={q.context} />
+      <RuleBox rule={b?.rule} mentions={[q.question, ...options]} />
+      <CheckYourself places={places} coingeckoId={q.coingecko_id} />
       <form method="post" action={`/desk/questions/${q.id}/answer`}>
         {back && <input type="hidden" name="back" value={back} />}
         {options.length > 0 && (
@@ -344,11 +352,11 @@ const Briefing = ({ json }: { json: string | null }) => {
   if (!b) return <p class="empty">This draft was written before briefings were required. Read the answers below, or return it with a note to get a briefing.</p>;
   return (
     <div class="briefing">
-      <h3>About the project</h3><p>{b.project}</p>
-      <h3>About the token</h3><p>{b.token}</p>
-      <h3>What the AI Analyst found</h3><ul>{(b.findings ?? []).map((f) => <li>{f}</li>)}</ul>
-      {(b.uncertain ?? []).length > 0 && <><h3>What remains uncertain</h3><ul>{(b.uncertain ?? []).map((f) => <li>{f}</li>)}</ul></>}
-      <h3>Why this result</h3><p>{b.reasoning}</p>
+      <h3>About the project</h3><p><RichText text={b.project} /></p>
+      <h3>About the token</h3><p><RichText text={b.token} /></p>
+      <h3>What the AI Analyst found</h3><ul>{(b.findings ?? []).map((f) => <li><RichText text={f} /></li>)}</ul>
+      {(b.uncertain ?? []).length > 0 && <><h3>What remains uncertain</h3><ul>{(b.uncertain ?? []).map((f) => <li><RichText text={f} /></li>)}</ul></>}
+      <h3>Why this result</h3><p><RichText text={b.reasoning} /></p>
     </div>
   );
 };
@@ -380,6 +388,8 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
 
     <Section cls="s-brief" title="AI Analyst's briefing" hint="A plain-language report from the AI Analyst, to help you decide. It is never shown to users.">
       <Briefing json={r.briefing ?? null} />
+      <RuleBox rule={decidingText ? { checkId: r.deciding_check, wording: decidingText } : null} mentions={[r.code, r.pub_code]} />
+      <CheckYourself places={checks.map((c) => ({ url: c.source_url, lookFor: c.evidence ?? undefined }))} coingeckoId={r.coingecko_id} />
     </Section>
 
     {(isOpen || r.check_verdict) && (
@@ -402,7 +412,7 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
               ? <>{publicText.company_name} · {publicText.company_ticker} · {publicText.company_exchange}</>
               : <span class="flag">Missing</span>}</td></tr>}
             <tr id="networks"><td>Chains and addresses</td><td>{networks.length
-              ? networks.map((n) => { const id = chainIdFor(n.network); return <div><b>{n.network}</b>{id !== null && <span class="muted"> (chainId {id})</span>} <code>{n.address}</code></div>; })
+              ? networks.map((n) => { const id = chainIdFor(n.network); return <div><b>{n.network}</b>{id !== null && <span class="muted"> (chainId {id})</span>} <Address network={n.network} address={n.address} /></div>; })
               : <span class="muted">None given with this draft</span>}
               <br /><span class="muted">Found in research; the protocol checks addresses on-chain.</span></td></tr>
           </tbody>
@@ -454,7 +464,7 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
         {changes.length === 0 ? <p class="empty">No answer changed.</p> : (
           <table id="changes">
             <thead><tr><th>Check</th><th>Before</th><th>Now</th><th>Source</th></tr></thead>
-            <tbody>{changes.map((c) => <tr><td>{c.checkId}</td><td>{c.from ?? "—"}</td><td>{c.to ?? "—"}</td><td>{c.source ?? ""}</td></tr>)}</tbody>
+            <tbody>{changes.map((c) => <tr><td>{c.checkId}</td><td>{c.from ?? "—"}</td><td>{c.to ?? "—"}</td><td><AnySource source={c.source} /></td></tr>)}</tbody>
           </table>
         )}
       </Section>
@@ -506,8 +516,8 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
             <tr>
               <td><b>{c.check_id}</b>{c.question && <><br /><span class="muted">{c.question}</span></>}
                 {c.wording_today ? <><br /><span class="muted" title="This ruling was written before question wording was kept with each ruling">(today's wording; the wording at the time was not recorded)</span></> : ""}</td>
-              <td><span class={`ans ans-${c.answer}`}>{ANSWER_LABEL[c.answer] ?? c.answer}</span></td><td>{c.evidence ?? ""}</td>
-              <td>{safeUrl(c.source_url) ? <a href={safeUrl(c.source_url)!} target="_blank" rel="noopener noreferrer">source</a> : (c.source_url ?? "")}</td>
+              <td><span class={`ans ans-${c.answer}`}>{ANSWER_LABEL[c.answer] ?? c.answer}</span></td><td><RichText text={c.evidence} /></td>
+              <td><AnySource source={c.source_url} /></td>
             </tr>
           ))}
         </tbody>
@@ -759,18 +769,15 @@ export const CopiesPage = ({ waiting, decided, links = [] }: { waiting: Row[]; d
           return (
             <div class="card" id={`copy-${k.id}`}>
               <h3 style="margin-top:0">{k.name} ({k.ticker}) <span class="muted">· {KIND[k.kind] ?? k.kind} of {k.original_name} ({k.original_ticker}, {k.original_asset_id})</span></h3>
-              <p>{k.summary}</p>
+              <p><RichText text={k.summary} /></p>
               <table class="kv">
                 <tbody>
                   <tr><td>Chains</td><td>{chainNames(k.chain_ids)}</td></tr>
                   <tr><td>Backing held by</td><td>{k.backing_held_by} ({k.backing_name})</td></tr>
                   <tr><td>Backing can be verified</td><td>{ANSWER[k.backing_verifiable] ?? k.backing_verifiable}</td></tr>
                   <tr><td>Adds a feature (such as yield)</td><td>{ANSWER[k.added_feature] ?? k.added_feature}</td></tr>
-                  <tr><td>Addresses found (unchecked)</td><td>{addresses.map((a) => <div>{SWAP_CHAINS.find((c) => c.chainId === a.chainId)?.name ?? a.chainId}: <code>{a.address}</code></div>)}</td></tr>
-                  <tr><td>Sources</td><td>{evidence.map((e) => {
-                    const url = safeUrl(e.sourceUrl);
-                    return <div>{e.text} {url ? <a href={url} target="_blank" rel="noopener noreferrer">(source)</a> : null} <span class="muted">{e.accessedAt}</span></div>;
-                  })}</td></tr>
+                  <tr><td>Addresses found (unchecked)</td><td>{addresses.map((a) => <div>{SWAP_CHAINS.find((c) => c.chainId === a.chainId)?.name ?? a.chainId}: <Address network={a.chainId} address={a.address} /></div>)}</td></tr>
+                  <tr><td>Sources</td><td>{evidence.map((e) => <div><RichText text={e.text} /> <SourceLink url={e.sourceUrl} /> <span class="muted">{e.accessedAt}</span></div>)}</td></tr>
                   <tr><td>The facts point to</td><td><b>{sug.outcome === "inherits" ? "Same as the original" : sug.outcome === "own_ruling" ? "Its own ruling" : "Your judgment"}</b>: {sug.reason}</td></tr>
                 </tbody>
               </table>
@@ -793,7 +800,7 @@ export const CopiesPage = ({ waiting, decided, links = [] }: { waiting: Row[]; d
           {links.map((l) => (
             <div class="card">
               <h3 style="margin-top:0">{l.copy_name} ({l.copy_ticker}) <span class="muted">→ copy of {l.original_name} ({l.original_ticker}, {l.original_asset_id})</span></h3>
-              <p>{l.note}</p>
+              <p><RichText text={l.note} /></p>
               <p class="muted">{l.has_feature ? "Adds a feature: it will take the stricter of its own ruling and the original's." : "No added feature: it will show the original's ruling."}</p>
               <form method="post" action={`/desk/wrap-links/${l.id}/decide`}>
                 <textarea name="note" rows={1} placeholder="Note (required to reject)"></textarea>
