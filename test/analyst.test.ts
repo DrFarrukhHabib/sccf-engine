@@ -170,7 +170,7 @@ describe("analyst door", () => {
     assetId: "SCCF-0200", question: "Is DOGE still mainly speculative?",
     about: "DOGE is the coin of the Dogecoin chain, which began as a joke.",
     facts: [{ text: "Most trading volume is on exchanges.", source: "https://example.com/a" }],
-    notFound: ["Any merchant-use figures"],
+    notFound: ["Any merchant-use figures"], noRuling: "A general point, asked before the review.",
     options: ["Yes: Doubtful D3", "No: Halal H1"],
     rule: { checkId: "MEME-1", explanation: "The rulebook treats a coin that began as a joke by what it is used for now." },
     places: [{ label: "Official website", url: "https://dogecoin.com", lookFor: "The page on where the coin is accepted." }],

@@ -20,6 +20,7 @@ const CANDIDATES = `
       (c.status = 'Halal' AND a.class = 'GOLD' AND NOT EXISTS (SELECT 1 FROM ruling_metal rm WHERE rm.ruling_id = c.id)) AS no_metal
     FROM cur c JOIN assets a ON a.id = c.asset_id LEFT JOIN public_fields p ON p.ruling_id = c.id
     WHERE c.rn = 1
+      AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.asset_id = a.id AND q.answer IS NULL)
       AND NOT EXISTS (
         SELECT 1 FROM rulings d WHERE d.asset_id = a.id
           AND NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = d.id AND s.role IN ('approved', 'standing'))

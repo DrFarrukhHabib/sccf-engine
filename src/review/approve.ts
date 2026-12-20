@@ -52,10 +52,17 @@ export async function assertOpen(db: D1Database, r: RulingRow) {
     throw new Refused("You answered a question on this token after this draft was written. The AI Analyst will redraft it on its next run; decide on the new draft.");
 }
 
+/** A question with finished answers stands in for the token's draft: it is decided there, or it would be left without a token. */
+async function assertNotAsked(db: D1Database, assetId: string) {
+  if (await db.prepare("SELECT 1 FROM question_drafts d JOIN questions q ON q.id = d.question_id WHERE d.asset_id = ? AND q.answer IS NULL LIMIT 1").bind(assetId).first())
+    throw new Refused("A question on this token is waiting with finished answers. Decide it there: your choice becomes the ruling.");
+}
+
 /** The Scholar approves a draft. Writes a signature and an event; the ruling row is never edited. */
 export async function approve(db: D1Database, rulingId: string, by: string): Promise<void> {
   const r = await getRuling(db, rulingId);
   await assertOpen(db, r);
+  await assertNotAsked(db, r.asset_id);
   await sign(db, r, "approved", by, `Approved by ${by}`);
 }
 
@@ -88,6 +95,7 @@ export async function returnWithNote(db: D1Database, rulingId: string, note: str
   if (!note?.trim()) throw new Refused("A return needs a note");
   const r = await getRuling(db, rulingId);
   await assertOpen(db, r);
+  await assertNotAsked(db, r.asset_id);
   const at = now();
   // The note also reaches the AI Analyst as an answered question, so it redrafts the token first on its next run.
   await db.batch([
@@ -133,6 +141,7 @@ export async function reopen(db: D1Database, rulingId: string, note: string, wit
   // Reopening now would put a second instruction against a draft that already answers the first.
   if (await db.prepare(`SELECT 1 FROM rulings r WHERE r.asset_id = ? AND r.id != ? AND ${WAITING_DRAFT} LIMIT 1`).bind(r.asset_id, r.id).first())
     throw new Refused("A new draft of this token is already waiting on To do. Decide it there: approve it, or return it with your note.");
+  await assertNotAsked(db, r.asset_id);
   const at = now();
   await db.batch([
     ...(withdrawNow

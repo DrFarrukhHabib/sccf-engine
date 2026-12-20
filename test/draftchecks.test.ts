@@ -79,7 +79,7 @@ describe("malformed input is refused clearly, not with a server error", () => {
     expect(await error(await post("/analyst/events", { assetId: "DC-1", rulingId: "DC-2-r", type: "Note" }))).toMatch(/belongs to DC-2/);
     expect((await post("/analyst/events", { assetId: "DC-2", rulingId: "DC-2-r", type: "Note" })).status).toBe(201);
     const q = { question: "Which table?", about: "A storage token.", facts: [{ text: "It pays for storage.", source: "https://example.org" }],
-      rule: { explanation: "The rulebook asks what the token is mainly used for; that decides its result." }, places: [{ label: "Official website", url: "https://example.org", lookFor: "The section on what the token is for." }] };
+      noRuling: "Asked before the review.", rule: { explanation: "The rulebook asks what the token is mainly used for; that decides its result." }, places: [{ label: "Official website", url: "https://example.org", lookFor: "The section on what the token is for." }] };
     expect(await error(await post("/analyst/questions", { ...q, assetId: "NOPE" }))).toMatch(/Unknown asset NOPE/);
     expect(await error(await post("/analyst/questions", { ...q, assetId: "DC-1", rulingId: "nope" }))).toMatch(/Unknown ruling nope/);
     expect((await post("/analyst/questions", { ...q, assetId: "DC-1" })).status).toBe(201);

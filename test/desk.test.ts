@@ -46,6 +46,11 @@ beforeAll(async () => {
   privateKey = pair.privateKey;
   jwk = { ...((await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey), kid: "k1" } as JsonWebKey;
   app = new Hono().route("/desk", createDesk({ config: () => CFG, keys: async () => [jwk] }));
+  // The Checker comes first: here it passes every draft and copy check as it arrives, except where a test says otherwise.
+  await db.batch([
+    db.prepare("CREATE TRIGGER test_checker_drafts AFTER INSERT ON rulings WHEN NEW.id NOT LIKE 'CKD-%' BEGIN INSERT INTO draft_checks VALUES (NEW.id, NEW.asset_id, 'passed', 'Sources support it.', '[]', '[]', '2026-12-20'); END"),
+    db.prepare("CREATE TRIGGER test_checker_copies AFTER INSERT ON copy_checks WHEN NEW.id NOT LIKE 'CKD-%' BEGIN INSERT INTO copy_reviews VALUES (NEW.id, NEW.copy_id, 'passed', 'Sources support it.', '[]', '[]', '2026-12-20'); END"),
+  ]);
   await db.batch([
     db.prepare("INSERT OR IGNORE INTO criteria_versions (version, approved_at) VALUES ('1.0', '2026-11-19')"),
     db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class) VALUES ('SCCF-0104', 'USD Coin', 'USDC', 'FIAT')"),
@@ -875,7 +880,12 @@ describe("the Checker on the desk", () => {
     await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class, old_status, old_code) VALUES ('SCCF-0998', 'Faulty Coin', 'FTY', 'NATIVE', 'Halal', 'H1')").run();
     await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, deciding_check, created_at)
       VALUES ('CKD-1', 'SCCF-0998', '1.0', 'Halal', 'H1', 'High', 'First', 'NATIVE-5', '2026-12-19')`).run();
-    expect(await (await desk("/desk/queue")).text()).toMatch(/The button approves: [^<]*FTY/);
+    // Not tested yet: listed with the Checker, nothing asked of him.
+    const before = await (await desk("/desk/queue")).text();
+    expect(before.slice(before.indexOf('id="testing"'))).toContain("Faulty Coin (FTY)");
+    expect(before.slice(0, before.indexOf('id="testing"'))).not.toContain("Faulty Coin");
+    await desk("/desk/approve-matching", form({}));
+    expect(await isPublic(db, "CKD-1")).toBe(false);
     await db.prepare("INSERT INTO draft_checks (ruling_id, asset_id, verdict, summary, problems, opened, at) VALUES ('CKD-1', 'SCCF-0998', 'attention', 'Two sources disagree.', ?, '[]', '2026-12-20T01:00:00Z')")
       .bind(JSON.stringify([{ where: "NATIVE-2", problem: "The site and the docs disagree." }])).run();
     const html = await (await desk("/desk/queue")).text();
@@ -886,6 +896,33 @@ describe("the Checker on the desk", () => {
     const page = await (await desk("/desk/rulings/CKD-1")).text();
     expect(page).toContain("Two sources disagree.");
     expect(page).toContain("The site and the docs disagree.");
+  });
+});
+
+describe("a question with finished answers on the desk", () => {
+  it("is listed with the Checker until tested, replaces the token's draft on To do, and refuses a choice that is not shown", async () => {
+    await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('SCCF-0970', 'Finished Coin', 'FIN', 'GAME')").run();
+    await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES ('FIN-d', 'SCCF-0970', '1.0', 'Halal', 'H1', '2026-12-19')").run();
+    await db.prepare("INSERT INTO questions (id, asset_id, question, context) VALUES ('FIN-q', 'SCCF-0970', 'Is betting its core?', ?)").bind(JSON.stringify({ about: "A game.", facts: [], notFound: [] })).run();
+    await db.prepare("INSERT INTO question_drafts (question_id, asset_id, body, options, at) VALUES ('FIN-q', 'SCCF-0970', '{}', ?, '2026-12-20')")
+      .bind(JSON.stringify([{ label: "A side feature", change: {}, status: "Halal", code: "H1", what: "a game token", why: "Betting is optional.", how: "Do not bet.", know: null, usageLine: "You may use it." }])).run();
+    for (const p of ["/desk/queue", "/desk/questions"]) {
+      const html = await (await desk(p)).text();
+      expect(html).toContain("Finished Coin");
+      expect(html).not.toContain("/desk/questions/FIN-q/choose");
+      expect(html).not.toContain("/desk/rulings/FIN-d");
+    }
+    expect(await (await desk("/desk/rulings/FIN-d")).text()).toContain("is with the Checker");
+    await db.prepare("INSERT INTO question_checks (question_id, asset_id, question, verdict, summary, problems, opened, at) VALUES ('FIN-q', 'SCCF-0970', 'Is betting its core?', 'passed', 'Sources support it.', '[]', '[]', '2026-12-20')").run();
+    for (const p of ["/desk/queue", "/desk/questions", "/desk/rulings/FIN-d"]) {
+      const html = await (await desk(p)).text();
+      expect(html).toContain("/desk/questions/FIN-q/choose");
+      expect(html).toContain("Betting is optional.");
+      expect(html).not.toContain('action="/desk/rulings/FIN-d/approve"');
+    }
+    for (const option of ["", "7", "x"]) expect((await desk("/desk/questions/FIN-q/choose", form({ option }))).status).toBe(422);
+    await desk("/desk/questions/FIN-q/answer", form({ answer: "Check the app itself" }));
+    expect(await db.prepare("SELECT applied FROM questions WHERE id = 'FIN-q'").first()).toEqual({ applied: 0 });
   });
 });
 

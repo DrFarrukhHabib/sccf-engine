@@ -36,6 +36,11 @@ async function asset(id: string, ticker: string, status: string | null) {
 }
 
 beforeAll(async () => {
+  // The Checker comes first: here it passes every draft and copy check as it arrives, except where a test says otherwise.
+  await db.batch([
+    db.prepare("CREATE TRIGGER test_checker_drafts AFTER INSERT ON rulings WHEN NEW.id NOT LIKE 'CKD-%' BEGIN INSERT INTO draft_checks VALUES (NEW.id, NEW.asset_id, 'passed', 'Sources support it.', '[]', '[]', '2026-12-20'); END"),
+    db.prepare("CREATE TRIGGER test_checker_copies AFTER INSERT ON copy_checks WHEN NEW.id NOT LIKE 'CKD-%' BEGIN INSERT INTO copy_reviews VALUES (NEW.id, NEW.copy_id, 'passed', 'Sources support it.', '[]', '[]', '2026-12-20'); END"),
+  ]);
   await db.prepare("INSERT OR IGNORE INTO criteria_versions (version, approved_at) VALUES ('1.0', '2026-11-19')").run();
   await db.prepare("INSERT INTO api_clients (id, name, key_hash, preliminary, created_at) VALUES ('cp1', 'Copies', ?, 0, '2026-11-01')").bind(await hashKey(KEY)).run();
   await asset("CP-USDC", "USDC", "Halal");

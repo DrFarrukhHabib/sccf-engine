@@ -6,6 +6,7 @@ import { hashKey, newKey } from "../auth/keys";
 import type { Answer } from "../db/types";
 import { approve, approveMany, isPublic, Refused, reopen, returnWithNote, withdraw } from "../review/approve";
 import { compare } from "../review/compare";
+import { chooseAnswer, FINISHED_OPEN } from "../review/answers";
 import type { Bindings } from "../index";
 import { fastLane, freezeWave, waveProgress } from "../waves";
 import { weeklyReport } from "../report";
@@ -43,18 +44,21 @@ const PUBLISHED_COLS = `${PUBLISHED("status")} AS pub_status, ${PUBLISHED("code"
 /**
  * Drafts the Scholar may approve in one click: same status and code as the old system, High confidence, not marked
  * for the Scholar by the engine, no open question, no answer waiting, no published ruling that says
- * otherwise, and no problem found by the Checker.
+ * otherwise, and passed by the Checker.
  */
 const MATCHING = `${OPEN} AND r.confidence = 'High' AND a.old_status = r.status AND a.old_code = r.code AND r.send_to_scholar = 0 AND ${UNANSWERED} = 0
   AND NOT EXISTS (SELECT 1 FROM questions q WHERE ${PENDING_WHERE})
-  AND NOT EXISTS (SELECT 1 FROM draft_checks d WHERE d.ruling_id = r.id AND d.verdict != 'passed')
+  AND EXISTS (SELECT 1 FROM draft_checks d WHERE d.ruling_id = r.id AND d.verdict = 'passed')
   AND COALESCE(${PUBLISHED("status")}, r.status) = r.status AND COALESCE(${PUBLISHED("code")}, r.code) = r.code`;
 /** The Checker's verdict on a draft, for the desk. */
 const CHECK_COLS = `(SELECT d.verdict FROM draft_checks d WHERE d.ruling_id = r.id) AS check_verdict,
   (SELECT d.summary FROM draft_checks d WHERE d.ruling_id = r.id) AS check_summary, (SELECT d.problems FROM draft_checks d WHERE d.ruling_id = r.id) AS check_problems,
   (SELECT d.at FROM draft_checks d WHERE d.ruling_id = r.id) AS check_at`;
 /** An open question shows the Checker's concern about the token's current draft, so he sees it before he answers. */
-const OPEN_QUESTIONS = `SELECT q.id, q.asset_id, a.name AS asset_name, a.coingecko_id, q.question, q.context, q.options_json AS options,
+const OPEN_QUESTIONS = `SELECT q.id, q.asset_id, a.name AS asset_name, a.coingecko_id, q.question, q.context, q.options_json AS options, q.created_at,
+    (SELECT d.options FROM question_drafts d WHERE d.question_id = q.id) AS finished,
+    (SELECT k.verdict FROM question_checks k WHERE k.question_id = q.id) AS own_verdict, (SELECT k.summary FROM question_checks k WHERE k.question_id = q.id) AS own_summary,
+    (SELECT k.problems FROM question_checks k WHERE k.question_id = q.id) AS own_problems,
     (SELECT d.summary FROM draft_checks d WHERE d.asset_id = q.asset_id AND d.verdict = 'attention'
        AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = d.ruling_id) AND NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = d.ruling_id)
      ORDER BY d.at DESC LIMIT 1) AS check_summary
@@ -79,16 +83,16 @@ export function createDesk(opts: DeskOptions = {}) {
     const db = c.env.DB;
     const drafts = await db.prepare(
       `SELECT r.*, a.name, a.ticker, a.old_status, a.old_code, ${UNANSWERED} AS open_questions, ${PENDING_COLS}, ${PUBLISHED_COLS}, ${CHECK_COLS}
-       FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${OPEN} ORDER BY r.send_to_scholar DESC, r.created_at`,
+       FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${OPEN} AND NOT ${FINISHED_OPEN("r.asset_id")} ORDER BY r.send_to_scholar DESC, r.created_at`,
     ).all<Record<string, any>>();
     const returned = await db.prepare(
       `SELECT r.id, a.name, a.ticker, e.detail, e.at AS returned_at FROM rulings r JOIN assets a ON a.id = r.asset_id
        JOIN events e ON e.ruling_id = r.id AND e.type = 'Return'
-       WHERE NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = r.id)
+       WHERE NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = r.id) AND NOT ${FINISHED_OPEN("r.asset_id")}
        UNION ALL
        SELECT r.id, a.name, a.ticker, q.answer || ' (still public meanwhile)', q.answered_at FROM questions q JOIN rulings r ON r.id = q.ruling_id JOIN assets a ON a.id = r.asset_id
        WHERE q.question LIKE 'Reopened by the Scholar%' AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.asset_id = r.asset_id AND n.created_at > q.answered_at)
-         AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')
+         AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return') AND NOT ${FINISHED_OPEN("r.asset_id")}
        ORDER BY returned_at`,
     ).all();
     const questions = await db.prepare(`${OPEN_QUESTIONS} ORDER BY q.created_at`).all();
@@ -246,10 +250,18 @@ export function createDesk(opts: DeskOptions = {}) {
   desk.get("/questions", async (c) => {
     const { results } = await c.env.DB.prepare(
       `SELECT q.id, q.asset_id, a.name AS asset_name, q.question, q.context, q.options_json AS options, q.answer, q.answered_at, q.applied
-       FROM questions q LEFT JOIN assets a ON a.id = q.asset_id WHERE q.question NOT LIKE 'Returned by the Checker%' ORDER BY q.created_at`,
+       FROM questions q LEFT JOIN assets a ON a.id = q.asset_id WHERE q.answer IS NOT NULL AND q.question NOT LIKE 'Returned by the Checker%' ORDER BY q.created_at`,
     ).all<Record<string, any>>();
-    return c.html(<QuestionsPage open={results.filter((q) => q.answer == null && !results.some((m) => m.answer == null && m.asset_id && m.asset_id === q.asset_id && (m.created_at > q.created_at || (m.created_at === q.created_at && results.indexOf(m) > results.indexOf(q)))))} answered={results.filter((q) => q.answer != null)} />);
+    const open = (await c.env.DB.prepare(`${OPEN_QUESTIONS} ORDER BY q.created_at`).all<Record<string, any>>()).results;
+    return c.html(<QuestionsPage open={open} answered={results} />);
   });
+
+  // Choosing a finished answer publishes its ruling at once, with the text shown beside it.
+  desk.post("/questions/:id/choose", act(async (db, id, f, by) => {
+    const n = Number(f.option);
+    if (!/^\d$/.test(f.option ?? "") || !Number.isInteger(n)) throw new Refused("Choose one of the answers shown");
+    await chooseAnswer(db, id, n, by);
+  }, "/desk/questions"));
 
   desk.post("/questions/:id/answer", act(async (db, id, f) => {
     if (!f.answer?.trim()) throw new Refused("An answer is required");

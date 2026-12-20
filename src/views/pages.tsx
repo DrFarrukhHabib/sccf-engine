@@ -10,6 +10,7 @@ import { chainIdFor, SWAP_CHAINS } from "../chains";
 import { suggestion, type CheckFacts } from "../copies";
 import { CHECKS, type QualityView, type TokenRef } from "../quality";
 import { DETAIL_FIELDS } from "../details";
+import type { FinishedAnswer } from "../review/answers";
 import { Address, AnySource, CheckYourself, type Place, RichText, type Rule, RuleBox, safeUrl, SourceLink } from "./explain";
 
 type Row = Record<string, any>;
@@ -77,6 +78,44 @@ const QuestionContext = ({ context }: { context: string | null }) => {
   );
 };
 
+/** A question whose finished answers the Checker has not tested yet: not for the Scholar so far. */
+const withChecker = (q: Row) => !!q.finished && !q.own_verdict;
+
+/** The finished answers side by side: each with its result and the exact text users would read. One press publishes it. */
+const FinishedAnswers = ({ q, back }: { q: Row; back?: string }) => {
+  const answers = parsed<FinishedAnswer[]>(q.finished, []);
+  return (
+    <>
+      <p class="lbl">Your answer</p>
+      <p class="muted" style="margin:0 0 10px">Each card shows what users will read. Choosing one publishes it exactly as shown.</p>
+      <div class="answers">
+        {answers.map((a, i) => (
+          <form method="post" action={`/desk/questions/${q.id}/choose`} class={`answer an-${a.status.split(" ")[0]}`}>
+            {back && <input type="hidden" name="back" value={back} />}
+            <input type="hidden" name="option" value={String(i)} />
+            <p class="an-label">{a.label}</p>
+            <p><Status status={a.status} code={a.code} big /></p>
+            <p><b>{a.usageLine}</b></p>
+            <p>{a.why}</p>
+            <p>{a.how}</p>
+            {a.know && <p>{a.know}</p>}
+            <p class="muted">What it is: {a.what}</p>
+            <button class="approve">✓ Publish as {a.status}</button>
+          </form>
+        ))}
+      </div>
+      <details class="none-fits">
+        <summary>None of these fits</summary>
+        <form method="post" action={`/desk/questions/${q.id}/answer`} style="margin-top:8px">
+          {back && <input type="hidden" name="back" value={back} />}
+          <textarea name="answer" rows={3} required placeholder="Your decision, or what should be checked, in your own words"></textarea>
+          <p style="margin:10px 0 0"><button class="ghost">Send to the AI Analyst</button> <span class="muted">It comes back to you prepared and checked again.</span></p>
+        </form>
+      </details>
+    </>
+  );
+};
+
 /** One open question, in the order he needs it: the token, the question, the facts, the rule, the pages to check, then the answer. */
 export const QuestionBox = ({ q, back }: { q: Row; back?: string }) => {
   const options = optionsOf(q.options);
@@ -86,13 +125,14 @@ export const QuestionBox = ({ q, back }: { q: Row; back?: string }) => {
   return (
     <div class="card qcard">
       <p class="who">{q.asset_name ? `${q.asset_name} (${q.asset_id})` : q.asset_id ?? "General question"}</p>
-      {q.check_summary && <p><span class="flag">The Checker found a problem with this token's draft</span> {q.check_summary}</p>}
+      {q.finished && <CheckDetails r={{ check_verdict: q.own_verdict, check_summary: q.own_summary, check_problems: q.own_problems }} />}
+      {!q.finished && q.check_summary && <p><span class="flag">The Checker found a problem with this token's draft</span> {q.check_summary}</p>}
       {b?.about && <div class="ctx"><p class="lbl">What this token is</p><p><RichText text={b.about} /></p></div>}
       <p class="ask">{q.question}</p>
       <QuestionContext context={q.context} />
       <RuleBox rule={b?.rule} mentions={[q.question, ...options]} />
       <CheckYourself places={places} coingeckoId={q.coingecko_id} />
-      <form method="post" action={`/desk/questions/${q.id}/answer`}>
+      {q.finished ? <FinishedAnswers q={q} back={back} /> : <form method="post" action={`/desk/questions/${q.id}/answer`}>
         {back && <input type="hidden" name="back" value={back} />}
         {options.length > 0 && (
           <>
@@ -105,7 +145,7 @@ export const QuestionBox = ({ q, back }: { q: Row; back?: string }) => {
         )}
         <textarea name="answer" rows={3} required placeholder="Your answer (you can add reasons or conditions)"></textarea>
         <p style="margin:10px 0 0"><button>Save answer</button></p>
-      </form>
+      </form>}
     </div>
   );
 };
@@ -118,7 +158,7 @@ const CONFIDENCE_RANK: Record<string, string> = { High: "1", Medium: "2", Low: "
 /** In the one-click "Approve these" set: same status as the old system (the table's rows), High confidence, no open question. */
 /** Must agree with MATCHING in routes/desk.tsx: what the green button approves. */
 const oneClick = (r: Row) => r.confidence === "High" && !(r.open_questions > 0) && !r.send_to_scholar
-  && (!r.check_verdict || r.check_verdict === "passed") && r.old_status === r.status && r.old_code === r.code && (!r.pub_status || (r.pub_status === r.status && r.pub_code === r.code));
+  && r.check_verdict === "passed" && r.old_status === r.status && r.old_code === r.code && (!r.pub_status || (r.pub_status === r.status && r.pub_code === r.code));
 
 const DraftTable = ({ rows, approve = false, back = "/desk/queue" }: { rows: Row[]; approve?: boolean; back?: string }) => (
   <table class="sortable">
@@ -228,7 +268,10 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible: _el
   progress?: WaveProgress | null; fastLane?: number; asked?: Row[]; analystSeen?: string | null; health?: Health | null; alertTest?: { kind: string; why: string } | null;
 }) => {
   const waiting = drafts.filter((r) => r.pending_at);
-  const ready = drafts.filter((r) => !r.pending_at);
+  // The Checker comes first: what it has not tested yet is listed apart and asks nothing of him.
+  const testing = drafts.filter((r) => !r.pending_at && !r.check_verdict);
+  const ready = drafts.filter((r) => !r.pending_at && r.check_verdict);
+  const asked_ = questions.filter((q) => !withChecker(q)), asking = questions.filter(withChecker);
   const changed = ready.filter((r) => baseStatus(r) !== r.status);
   // The one-click set first, so what the green button approves sits together at the top.
   const same = ready.filter((r) => baseStatus(r) === r.status).sort((a, b) => Number(oneClick(b)) - Number(oneClick(a)));
@@ -237,7 +280,7 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible: _el
     <Layout title="To do" active="/desk/queue">
       {health && <HealthBox h={health} alertTest={alertTest} />}
       <div class="tiles">
-        <a class="tile" href="#questions" style="--c:var(--q)"><b>{questions.length}</b><span>Questions waiting</span></a>
+        <a class="tile" href="#questions" style="--c:var(--q)"><b>{asked_.length}</b><span>Questions waiting</span></a>
         <a class="tile" href="#changed" style="--c:var(--chg)"><b>{changed.length}</b><span>Drafts changed or new</span></a>
         <a class="tile" href="#matching" style="--c:var(--ok)"><b>{same.length}</b><span>Drafts that match</span></a>
         <a class="tile" href="/desk/library" style="--c:var(--lib)"><b>{approved}</b><span>Approved tokens</span></a>
@@ -245,9 +288,9 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible: _el
 
       <WavePanel progress={progress} fastLane={fastLane} asked={asked} />
 
-      <Section id="questions" cls="s-q" num="1" title="Questions waiting for your answer" count={questions.length}
+      <Section id="questions" cls="s-q" num="1" title="Questions waiting for your answer" count={asked_.length}
         hint="Answer these first: a draft with an open question cannot be settled until you do.">
-        {questions.length === 0 ? <p class="empty">Nothing here.</p> : questions.map((q) => <QuestionBox q={q} back="/desk/queue" />)}
+        {asked_.length === 0 ? <p class="empty">Nothing here.</p> : asked_.map((q) => <QuestionBox q={q} back="/desk/queue" />)}
       </Section>
 
       <Section id="changed" cls="s-chg" num="2" title="Drafts that changed, or are new" count={changed.length}
@@ -260,7 +303,7 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible: _el
           <>
             <form method="post" action="/desk/approve-matching" class="card oneclick">
               <div>
-                <b>{marked.length}</b> of these are marked <span class="tag-ok">✓ In one-click approval</span>: same status and code as the old system, High confidence, no open question, not marked by the engine for your own look, and no problem found by the Checker.
+                <b>{marked.length}</b> of these are marked <span class="tag-ok">✓ In one-click approval</span>: same status and code as the old system, High confidence, no open question, not marked by the engine for your own look, and passed by the Checker.
                 {marked.length > 0 && <p class="muted" style="margin:6px 0 0">The button approves: {marked.map((r) => r.ticker).join(", ")}.</p>}
               </div>
               <button class="approve" disabled={marked.length === 0}>Approve the {marked.length} marked {marked.length === 1 ? "draft" : "drafts"}</button>
@@ -269,6 +312,19 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible: _el
           </>
         )}
       </Section>
+
+      {testing.length + asking.length > 0 && (
+        <Section id="testing" cls="s-wait" title="With the Checker" count={testing.length + asking.length}
+          hint="Being tested before they reach you. No action needed: each moves up, or goes back to the AI Analyst, after the Checker's next night.">
+          <table>
+            <thead><tr><th>Token</th><th>What</th><th>Result</th><th>Since</th></tr></thead>
+            <tbody>
+              {asking.map((q) => <tr><td class="token">{q.asset_name}</td><td>Question</td><td class="muted">Depends on your answer</td><td>{String(q.created_at).slice(0, 10)}</td></tr>)}
+              {testing.map((r) => <tr><td class="token"><a href={`/desk/rulings/${r.id}`}>{r.name} ({r.ticker})</a></td><td>Draft{r.open_questions > 0 ? ", with a question above" : ""}</td><td><Status status={r.status} code={r.code} /></td><td>{String(r.created_at).slice(0, 10)}</td></tr>)}
+            </tbody>
+          </table>
+        </Section>
+      )}
 
       {waiting.length > 0 && (
         <Section id="waiting" cls="s-wait" title="Waiting for the AI Analyst" count={waiting.length}
@@ -422,7 +478,9 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
 
     {questions.length > 0 && (
       <Section cls="s-q" title="Question waiting for your answer" count={questions.length}>
-        {questions.map((q) => <QuestionBox q={q} back={`/desk/rulings/${r.id}`} />)}
+        {questions.map((q) => withChecker(q)
+          ? <p>A question on this token is with the Checker. It reaches you once it has been tested; your answer will then decide the ruling.</p>
+          : <QuestionBox q={q} back={`/desk/rulings/${r.id}`} />)}
       </Section>
     )}
 
@@ -432,7 +490,7 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
       </span></div>
     )}
 
-    {isOpen && !r.pending_at && (
+    {isOpen && !r.pending_at && !questions.some((q) => q.finished) && (
       <Section cls="s-ok" title="Your decision">
         <div class="actions">
           <form class="inline" method="post" action={`/desk/rulings/${r.id}/approve`}><button class="approve">✓ Approve</button></form>
@@ -751,6 +809,9 @@ const DECISION: Record<string, string> = { inherits: "Same as the original", own
 
 /** Copy checks: does a bridged or wrapped token count as its original asset? The Scholar decides each one. */
 export const CopiesPage = ({ waiting, decided, links = [] }: { waiting: Row[]; decided: Row[]; links?: Row[] }) => {
+  const all = waiting;
+  const testing = all.filter((k) => !k.check_verdict);
+  waiting = all.filter((k) => k.check_verdict);
   const plain = waiting.filter((k) => suggestion(k as CheckFacts).outcome === "inherits").length;
   return (
     <Layout title="Copies" active="/desk/copies">
@@ -762,6 +823,7 @@ export const CopiesPage = ({ waiting, decided, links = [] }: { waiting: Row[]; d
             <span class="muted">Backed by a bridge contract or the issuer, verifiable, no added feature. Custodial or unclear copies are left for you.</span>
           </form>
         )}
+        {testing.length > 0 && <p class="muted">With the Checker first, nothing for you to do: {testing.map((k) => `${k.name} (${k.ticker})`).join(", ")}.</p>}
         {waiting.length === 0 ? <p class="empty">Nothing here.</p> : waiting.map((k) => {
           const sug = suggestion(k as CheckFacts);
           const addresses = parsed<{ chainId: number; address: string }[]>(k.addresses, []);
@@ -769,6 +831,7 @@ export const CopiesPage = ({ waiting, decided, links = [] }: { waiting: Row[]; d
           return (
             <div class="card" id={`copy-${k.id}`}>
               <h3 style="margin-top:0">{k.name} ({k.ticker}) <span class="muted">· {KIND[k.kind] ?? k.kind} of {k.original_name} ({k.original_ticker}, {k.original_asset_id})</span></h3>
+              <CheckDetails r={k} />
               <p><RichText text={k.summary} /></p>
               <table class="kv">
                 <tbody>
@@ -1008,8 +1071,9 @@ export const ListPage = ({ title, cols, rows, active }: { title: string; cols: s
 
 export const QuestionsPage = ({ open, answered }: { open: Row[]; answered: Row[] }) => (
   <Layout title="Questions" active="/desk/questions">
-    <Section cls="s-q" num="1" title="Waiting for your answer" count={open.length}>
-      {open.length === 0 ? <p class="empty">Nothing here.</p> : open.map((q) => <QuestionBox q={q} />)}
+    <Section cls="s-q" num="1" title="Waiting for your answer" count={open.filter((q) => !withChecker(q)).length}>
+      {open.some(withChecker) && <p class="muted">With the Checker first, nothing for you to do: {open.filter(withChecker).map((q) => q.asset_name).join(", ")}.</p>}
+      {open.every(withChecker) ? <p class="empty">Nothing here.</p> : open.filter((q) => !withChecker(q)).map((q) => <QuestionBox q={q} />)}
     </Section>
     <Section cls="s-ret" title="Answered" count={answered.length}>
       {answered.length === 0 ? <p class="empty">Nothing here.</p> : (

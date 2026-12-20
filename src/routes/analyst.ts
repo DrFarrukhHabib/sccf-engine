@@ -1,18 +1,16 @@
 import { Hono } from "hono";
 import { loadCatalog } from "../catalog/load";
-import type { Answer, Code, Status } from "../db/types";
 import { fetchListings, type Listing } from "../market/cmc";
-import { buildPublic } from "../public/build";
-import { assertPublicSafe } from "../public/guard";
 import { Refused, standingConfirm } from "../review/approve";
-import { badSuppliedCode, CODES_BY_STATUS, codeFitsStatus, deriveOutcome } from "../rules/derive";
+import { draftContext, evaluateDraft, linkCopy, storeDraft, type DraftBody } from "../review/draft";
+import { finishedQuestion, prepareAnswers } from "../review/answers";
 import type { Bindings } from "../index";
 import { backfillList } from "../backfill";
 import { weeklyReport } from "../report";
 import { fastLane, MATCHES, RANKS } from "../waves";
 import { linkQueue, proposeLink } from "../wraplinks";
 import { namesToken, wrongToken } from "../identity";
-import { Conflict, copyQueue, linkOwnAsset, recordSurvey, submitCopyCheck, validateCopy, type CopySubmission } from "../copies";
+import { Conflict, copyQueue, recordSurvey, submitCopyCheck, validateCopy, type CopySubmission } from "../copies";
 
 const BATCH = 15;
 /** Older approved rulings re-reviewed per run to complete the standard record. */
@@ -47,7 +45,7 @@ analyst.use("*", async (c, next) => {
 });
 
 /** A refused draft is logged on its token, so the weekly report shows what the analyst got wrong. */
-analyst.use("/drafts", async (c, next) => {
+for (const path of ["/drafts", "/questions"]) analyst.use(path, async (c, next) => {
   await next();
   if (c.req.method !== "POST" || c.res.status !== 422) return;
   try {
@@ -89,6 +87,7 @@ export const REDRAFTS_SQL = `SELECT q.id AS questionId, q.asset_id AS assetId, a
   FROM questions q JOIN assets a ON a.id = q.asset_id
   WHERE q.answer IS NOT NULL AND (q.question LIKE 'Returned by the Scholar%' OR q.question LIKE 'Reopened by the Scholar%' OR q.question LIKE 'Returned by the Checker%')
     AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.asset_id = q.asset_id AND n.created_at > q.answered_at)
+    AND NOT EXISTS (SELECT 1 FROM questions w WHERE w.asset_id = q.asset_id AND w.answer IS NULL) -- already asked about
   ORDER BY q.answered_at`;
 
 analyst.get("/queue", async (c) => {
@@ -111,6 +110,7 @@ analyst.get("/queue", async (c) => {
       // A token whose re-review draft is already waiting on the desk is left out, so it is not researched again every night.
       `SELECT a.id, a.name, a.ticker, a.class, a.next_review FROM assets a
        WHERE a.next_review IS NOT NULL AND a.next_review <= date('now', '+30 days')
+         AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.asset_id = a.id AND q.answer IS NULL)
          AND NOT EXISTS (SELECT 1 FROM rulings d WHERE d.asset_id = a.id
            AND NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = d.id AND s.role IN ('approved', 'standing'))
            AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = d.id AND e.type = 'Return')
@@ -135,294 +135,30 @@ analyst.get("/queue", async (c) => {
 /** The week's work in numbers, for the weekly check-in. */
 analyst.get("/report", async (c) => c.json(await weeklyReport(c.env.DB, c.req.query("days"))));
 
-interface DraftBody {
-  assetId: string;
-  section: string;
-  answers: Record<string, Answer>;
-  codes?: Record<string, Code>;
-  evidence?: Record<string, { evidence?: string; sourceUrl?: string; accessedAt?: string }>;
-  rewards?: { section: string; answers: Record<string, Answer> }[];
-  confidence: "High" | "Medium" | "Low";
-  supersedes?: string;
-  publicFields: { what: string; why?: string; how?: string; know?: string };
-  /** The token's chains and contract addresses, as confirmed in the identity step. */
-  networks?: { network: string; address: string }[];
-  cardUrl?: string;
-  /** Wrapped tokens (WRAP-4, WRAP-5): the asset whose approved ruling they take. */
-  underlyingAssetId?: string;
-  /** WRAP-4: the added feature's own table (yield through LST, rewards through REWARD). */
-  feature?: { section: string; answers: Record<string, Answer>; codes?: Record<string, Code> };
-  /** Tokenized shares ruled "Check the company": the company behind the token, so users can screen it themselves. */
-  company?: { name?: string; stockTicker?: string; exchange?: string };
-  /** Gold and silver tokens: the metal behind the token. The same metal is exchanged only in equal weight. */
-  metal?: string;
-  /** A plain-language report for the Scholar, in full sentences. Internal only. */
-  briefing?: { project?: string; token?: string; findings?: string[]; uncertain?: string[]; reasoning?: string } | null;
-}
-
-/** Checks the Scholar's briefing; returns what is missing, or null when it is complete. */
-function briefingProblem(b: DraftBody["briefing"]): string | null {
-  const need = "briefing is required: {project, token, findings, uncertain, reasoning} in full, plain sentences";
-  if (!b || typeof b !== "object") return need;
-  for (const k of ["project", "token", "reasoning"] as const)
-    if (typeof b[k] !== "string" || b[k]!.trim().length < 30) return `briefing.${k} needs at least one full sentence`;
-  if (!Array.isArray(b.findings) || b.findings.filter((f) => typeof f === "string" && f.trim()).length < 2)
-    return "briefing.findings needs at least two findings, each a full sentence";
-  if (b.uncertain !== undefined && !Array.isArray(b.uncertain)) return "briefing.uncertain must be a list (it may be empty)";
-  return null;
-}
-
-const SEVERITY: Record<string, number> = { Halal: 0, "Check the company": 1, Doubtful: 2, Haram: 3 };
-/** The stricter of two results: the more severe status, then the higher code within it. */
-const stricter = (a: { status: Status; code: Code }, b: { status: Status; code: Code }) =>
-  SEVERITY[b.status] > SEVERITY[a.status] || (b.status === a.status && b.code > a.code) ? b : a;
-
-async function approvedRuling(db: D1Database, assetId: string) {
-  return db.prepare(
-    `SELECT r.status, r.code FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved', 'standing')
-     WHERE r.asset_id = ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')
-     ORDER BY s.at DESC LIMIT 1`,
-  ).bind(assetId).first<{ status: Status; code: Code }>();
-}
-
-const WEB = /^https?:\/\/[^\s]+$/i;
-const SCHOLAR = /^scholar-answer:(.+)$/;
-
-/** The research quality floor. Returns what is missing, or null when the draft passes. */
-async function qualityFloor(db: D1Database, assetId: string, answers: Record<string, Answer>,
-  evidence: NonNullable<DraftBody["evidence"]>): Promise<string | null> {
-  const web = new Set<string>();
-  for (const [id, a] of Object.entries(answers)) {
-    const ev = evidence[id];
-    const url = ev?.sourceUrl?.trim();
-    if (!url) {
-      if (a === "yes") return `Cite a source for ${id}: every "yes" answer needs one`;
-      continue;
-    }
-    const scholar = url.match(SCHOLAR);
-    if (scholar) {
-      const q = await db.prepare("SELECT 1 FROM questions WHERE id = ? AND asset_id = ? AND answer IS NOT NULL AND question NOT LIKE 'Returned by the Checker%'").bind(scholar[1], assetId).first();
-      if (!q) return `${id} cites ${url}, which is not an answered question for ${assetId}`;
-      continue;
-    }
-    if (!WEB.test(url)) return `${id}: the source must be a web address (https://…) or scholar-answer:<question id>`;
-    if (!ev?.accessedAt?.trim()) return `${id}: give the access date for ${url}`;
-    if (!ev?.evidence?.trim()) return `${id}: say what ${url} shows`;
-    web.add(url.replace(/[#?].*$/, "").replace(/\/$/, "").toLowerCase());
-  }
-  if (web.size < 2) return `A draft must rest on at least two different web sources (found ${web.size})`;
-  return null;
-}
-
 analyst.post("/drafts", async (c) => {
   const db = c.env.DB;
   const b = await c.req.json<DraftBody>();
-  const asset = await db.prepare("SELECT id, name, ticker, class FROM assets WHERE id = ?").bind(b.assetId).first<{ id: string; name: string; ticker: string; class: string }>();
-  if (!asset) return c.json(fail(`Unknown asset ${b.assetId}`), 422);
-  // Clear refusals instead of database errors for malformed input.
-  if (typeof b.section !== "string" || !b.section.trim()) return c.json(fail("section is required: the catalog table that rules the token"), 422);
-  if (!["High", "Medium", "Low"].includes(b.confidence)) return c.json(fail("confidence must be High, Medium or Low"), 422);
-  for (const set of [b.answers, ...(Array.isArray(b.rewards) ? b.rewards.map((r) => r?.answers) : []), b.feature?.answers]) {
-    if (set === undefined) continue;
-    if (!set || typeof set !== "object" || Array.isArray(set)) return c.json(fail("answers must be an object: {checkId: yes | no | not_found}"), 422);
-    for (const [id, a] of Object.entries(set))
-      if (!["yes", "no", "not_found"].includes(a as string)) return c.json(fail(`${id}: answer yes, no or not_found (got "${String(a)}")`), 422);
-  }
-  if (b.underlyingAssetId && b.underlyingAssetId === b.assetId) return c.json(fail("underlyingAssetId must name another token"), 422);
-  if (b.networks !== undefined && !Array.isArray(b.networks)) return c.json(fail("networks must be a list: [{network, address}]"), 422);
-
-  // No duplicate rulings in one run: a token drafted and auto-confirmed under standing approval in the last 2 hours
-  // is not drafted again, unless the new draft names that ruling as the one it replaces, or the Scholar returned it,
-  // reopened it or answered a question on it since. (A second draft naming nothing, or an older ruling, is the
-  // duplicate: e.g. the same token reached from the batch and again from the backfill list in one run.)
-  const recent = await db.prepare(
-    `SELECT r.id FROM rulings r WHERE r.asset_id = ? AND r.created_at > ?
-       AND EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = r.id AND s.role = 'standing')
-       AND NOT EXISTS (SELECT 1 FROM events e WHERE e.asset_id = r.asset_id AND e.type = 'Return' AND e.at > r.created_at)
-       AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.asset_id = r.asset_id AND q.answered_at > r.created_at)
-     ORDER BY r.created_at DESC LIMIT 1`,
-  ).bind(b.assetId, new Date(Date.now() - 2 * 3600_000).toISOString()).first<{ id: string }>();
-  if (recent && b.supersedes !== recent.id)
-    return c.json(fail(`${b.assetId} was already drafted and confirmed in this run (ruling ${recent.id}); do not draft it again in this run. Move on to the next token.`), 409);
-  if (b.rewards !== undefined && !Array.isArray(b.rewards)) return c.json(fail("rewards must be a list: [{section, answers}]"), 422);
-
-  if (b.supersedes) {
-    const prev = await db.prepare("SELECT asset_id FROM rulings WHERE id = ?").bind(b.supersedes).first<{ asset_id: string }>();
-    if (!prev || prev.asset_id !== b.assetId) return c.json(fail(`supersedes must name an earlier ruling of ${b.assetId}`), 422);
-  }
-  // A redraft that names nothing replaces the token's open draft (unapproved, not returned, not already replaced).
-  if (!b.supersedes) {
-    const open = await db.prepare(
-      `SELECT r.id FROM rulings r WHERE r.asset_id = ?
-         AND NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = r.id AND s.role IN ('approved','standing'))
-         AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')
-         AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = r.id)
-       ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`,
-    ).bind(b.assetId).first<{ id: string }>();
-    if (open) b.supersedes = open.id;
-  }
-  // With no open draft, a re-review replaces the token's published ruling: link it, so the two can be compared.
-  if (!b.supersedes) {
-    const published = await db.prepare(
-      `SELECT r.id FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved', 'standing')
-       WHERE r.asset_id = ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')
-       ORDER BY s.at DESC LIMIT 1`,
-    ).bind(b.assetId).first<{ id: string }>();
-    if (published) b.supersedes = published.id;
-  }
-  const codeIssue = badSuppliedCode(b.codes) ?? badSuppliedCode(b.feature?.codes);
-  if (codeIssue) return c.json(fail(codeIssue), 422);
-  const catalog = await loadCatalog(db, "1.0");
-  // Every draft passes the ZERO gate first ("Is it an asset?"): it can stop the review or send it to WRAP.
-  const zeroIds = (catalog.sections.ZERO ?? []).filter((c) => !c.question.startsWith("Otherwise")).map((c) => c.id);
-  const missing = zeroIds.filter((id) => !(id in (b.answers ?? {})));
-  if (missing.length) return c.json(fail(`Answer the ZERO checks first: ${missing.join(", ")}`), 422);
-  let outcome;
   try {
-    const zero = deriveOutcome(catalog, "ZERO", Object.fromEntries(zeroIds.map((id) => [id, b.answers[id]])));
-    if (zero.route === "WRAP" && b.section !== "WRAP") return c.json(fail("ZERO-2 says this is a bridged or wrapped copy: submit it through WRAP"), 422);
-    if (b.section === "WRAP" && zero.route !== "WRAP")
-      return c.json(fail("Only a bridged or wrapped copy is ruled through WRAP: ZERO-2 must be yes, otherwise use the token's own table"), 422);
-    if (b.section === "ZERO") return c.json(fail("ZERO is the first step, not a table: submit the token's own table"), 422);
-    outcome = zero.status ? zero : deriveOutcome(catalog, b.section, b.answers, b.codes);
-    for (const r of b.rewards ?? []) outcome.rewardRulings.push(...deriveOutcome(catalog, r.section, r.answers).rewardRulings);
-  } catch (e) {
-    return c.json(fail((e as Error).message), 422);
-  }
-  /** The original a WRAP draft took its ruling from: stored with the draft, so the copy can follow it later. */
-  let underlying: { assetId: string; hasFeature: boolean } | null = null;
-  if (outcome.route === "UNDERLYING" || outcome.route === "UNDERLYING_AND_FEATURE") {
-    underlying = { assetId: b.underlyingAssetId!, hasFeature: outcome.route === "UNDERLYING_AND_FEATURE" };
-    const under = b.underlyingAssetId ? await approvedRuling(db, b.underlyingAssetId) : null;
-    if (!under) return c.json(fail(b.underlyingAssetId
-      ? `underlyingAssetId ${b.underlyingAssetId} has no approved ruling yet: review the original token first, or raise a question`
-      : "A wrapped token needs underlyingAssetId: the SCCF id of the original token it copies (for WBTC, Bitcoin's SCCF id), which must have an approved ruling. Find it with GET /analyst/assets?q=<name or ticker>"), 422);
-    let result = under;
-    if (outcome.route === "UNDERLYING_AND_FEATURE") {
-      if (!b.feature) return c.json(fail("WRAP-4: submit the added feature's table in `feature`"), 422);
-      let f;
-      try { f = deriveOutcome(catalog, b.feature.section, b.feature.answers, b.feature.codes); }
-      catch (e) { return c.json(fail((e as Error).message), 422); }
-      outcome.rewardRulings.push(...f.rewardRulings);
-      if (f.status && f.code) result = stricter(under, { status: f.status, code: f.code });
-      else if (f.route || f.sendToScholar) outcome.sendToScholar = true;
+    if (b?.assetId && await finishedQuestion(db, b.assetId))
+      throw new Conflict(`A question on ${b.assetId} with finished answers is already waiting: the Scholar's choice becomes the ruling. Go on to another token.`);
+    const ctx = await draftContext(db, b);
+    const now = new Date().toISOString(), id = crypto.randomUUID();
+    const ev = await evaluateDraft(db, ctx, b, now);
+    await db.batch(storeDraft(db, ctx, b, ev, id, now));
+    await linkCopy(db, b);
+    // An unchanged re-review is confirmed under the Scholar's standing approval (his decision of 10 December 2026);
+    // anything else stays on the desk, and the reason is returned.
+    let standing: { confirmed: boolean; reason?: string } | undefined;
+    if (ctx.reviewType === "Re-review") {
+      try { await standingConfirm(db, id); standing = { confirmed: true }; }
+      catch (e) { if (e instanceof Refused) standing = { confirmed: false, reason: e.message }; else throw e; }
     }
-    outcome.status = result.status;
-    outcome.code = result.code;
-    delete outcome.route;
-  }
-  if (outcome.route) return c.json(fail(`This table routes to ${outcome.route}: submit the answers for that table`), 422);
-  if (!outcome.status || !outcome.code) return c.json(fail("No status or code could be derived: raise a question for the Scholar"), 422);
-  // A table other than the token's registered class is allowed (a table can route elsewhere), but the Scholar decides it.
-  if (b.section !== asset.class) outcome.sendToScholar = true;
-  // A supplied code must belong to the derived status: "Halal, R2" or "Halal, R7" is a contradiction.
-  if (!codeFitsStatus(outcome.status, outcome.code))
-    return c.json(fail(`${outcome.decidingCheckId} gives ${outcome.status}, but the code ${outcome.code} belongs to another status: give one of ${CODES_BY_STATUS[outcome.status].join(", ")}`), 422);
-
-  // The standard record: every ruling explains what the token is, why it got this ruling, and how to use it.
-  for (const [k, label] of [["what", "what it is"], ["why", "why"], ["how", "how to use it"]] as const)
-    if (!b.publicFields?.[k]?.trim()) return c.json(fail(`publicFields.${k} (${label}) is required`), 422);
-  // The ruling report link is shown on the Scholar's Desk: only a plain web address, never a script link.
-  if (b.cardUrl !== undefined && b.cardUrl !== null && (typeof b.cardUrl !== "string" || !/^https:\/\/[^\s"'<>]+$/i.test(b.cardUrl.trim())))
-    return c.json(fail("cardUrl must be a web address starting with https://"), 422);
-  if (!Array.isArray(b.networks) || b.networks.length === 0)
-    return c.json(fail("networks is required: list the token's chains and contract addresses; a native coin gives its chain with address 'native'"), 422);
-  for (const n of b.networks ?? [])
-    if (!n?.network?.trim() || !n?.address?.trim()) return c.json(fail("Each network needs a network name and an address"), 422);
-
-  // Quality floor: every "yes" cites a source, web sources carry an access date, and a draft rests on at least two web sources.
-  const answered: Record<string, Answer> = { ...b.answers };
-  for (const r of b.rewards ?? []) Object.assign(answered, r.answers);
-  if (b.feature) Object.assign(answered, b.feature.answers);
-  const briefingIssue = briefingProblem(b.briefing);
-  if (briefingIssue) return c.json(fail(briefingIssue), 422);
-  // The review must be about the token it is filed under.
-  if (!namesToken(asset, [b.briefing!.project, b.briefing!.token, b.briefing!.reasoning, ...(b.briefing!.findings ?? []), b.publicFields.what, b.evidence?.["ZERO-1"]?.evidence]))
-    return c.json(fail(wrongToken(b.assetId, asset, "draft")), 422);
-  const floor = await qualityFloor(db, b.assetId, answered, b.evidence ?? {});
-  if (floor) return c.json(fail(floor), 422);
-
-  // "Check the company": the company is named with the ruling, so a user can look it up on a Shariah stock-screening service.
-  let company: { name: string; stockTicker: string; exchange: string } | null = null;
-  if (outcome.status === "Check the company") {
-    const f = (v: unknown) => (typeof v === "string" ? v.trim() : "");
-    const [name, stockTicker, exchange] = [f(b.company?.name), f(b.company?.stockTicker), f(b.company?.exchange)];
-    if (!name || !stockTicker || !exchange || [name, stockTicker, exchange].some((x) => x.length > 100))
-      return c.json(fail("company is required for a \"Check the company\" result: {name, stockTicker, exchange} of the company behind the token (each at most 100 characters)"), 422);
-    company = { name, stockTicker, exchange };
-  }
-
-  // Gold and silver tokens: the metal is stored with the ruling, so a swapping app never swaps gold directly for gold.
-  let metal: string | null = null;
-  if (b.section === "GOLD" || asset.class === "GOLD") {
-    if (b.metal !== "gold" && b.metal !== "silver") return c.json(fail("metal is required for a gold or silver token: \"gold\" or \"silver\""), 422);
-    metal = b.metal;
-  } else if (b.metal !== undefined && b.metal !== null) {
-    return c.json(fail("metal is only for tokens ruled through the GOLD table"), 422);
-  }
-
-  const now = new Date().toISOString();
-  let card;
-  try {
-    for (const v of Object.values(b.publicFields)) if (v) assertPublicSafe(v);
-    card = buildPublic(catalog, outcome, { section: b.section, whatItIs: b.publicFields.what, approvedAt: null, lastReviewed: now });
+    return c.json({ rulingId: id, ...ev.outcome, ...(standing ? { standing } : {}) }, 201);
   } catch (e) {
-    return c.json(fail((e as Error).message), 422);
+    if (e instanceof Conflict) return c.json(fail(e.message), 409);
+    if (e instanceof Refused) return c.json(fail(e.message), 422);
+    throw e;
   }
-
-  const id = crypto.randomUUID();
-  // The exact wording each answer was given to, kept with the ruling (rule wording can change later).
-  const wording = new Map<string, string>();
-  for (const checks of Object.values(catalog.sections)) for (const ch of checks) wording.set(ch.id, ch.question);
-  const allAnswers: Record<string, Answer> = { ...b.answers };
-  for (const r of b.rewards ?? []) Object.assign(allAnswers, r.answers);
-  if (b.feature) Object.assign(allAnswers, b.feature.answers);
-  // A re-review revisits an approved ruling; until something is approved, every draft is a first review.
-  const reviewType = (await approvedRuling(db, b.assetId)) ? "Re-review" : "First";
-
-  await db.batch([
-    db.prepare(
-      `INSERT INTO rulings (id, asset_id, criteria_version, status, code, class, confidence, review_type, deciding_check, deciding_question,
-         checks_structured, send_to_scholar, card_url, prepared_at, supersedes, created_at, briefing)
-       VALUES (?, ?, '1.0', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
-    ).bind(id, b.assetId, outcome.status, outcome.code, b.section, b.confidence, reviewType, outcome.decidingCheckId,
-      (outcome.decidingCheckId && wording.get(outcome.decidingCheckId)) ?? null,
-      outcome.sendToScholar ? 1 : 0, b.cardUrl?.trim() || null, now, b.supersedes ?? null, now,
-      JSON.stringify({ project: b.briefing!.project!.trim(), token: b.briefing!.token!.trim(),
-        findings: b.briefing!.findings!.filter((f) => typeof f === "string" && f.trim()).map((f) => f.trim()),
-        uncertain: (b.briefing!.uncertain ?? []).filter((f) => typeof f === "string" && f.trim()).map((f) => f.trim()),
-        reasoning: b.briefing!.reasoning!.trim() })),
-    ...Object.entries(allAnswers).map(([checkId, answer]) => {
-      const ev = b.evidence?.[checkId];
-      return db.prepare("INSERT INTO ruling_checks (ruling_id, check_id, answer, evidence, source_url, accessed_at, question) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .bind(id, checkId, answer, ev?.evidence ?? null, ev?.sourceUrl ?? null, ev?.accessedAt ?? null, wording.get(checkId) ?? null);
-    }),
-    db.prepare("INSERT INTO public_fields (ruling_id, what, why, how, know, usage_line, card_json) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, b.publicFields.what, b.publicFields.why ?? null, b.publicFields.how ?? null, b.publicFields.know ?? null, card.usageLine, JSON.stringify(card)),
-    db.prepare("INSERT INTO events (asset_id, ruling_id, type, at, detail) VALUES (?, ?, ?, ?, ?)")
-      .bind(b.assetId, id, reviewType, now, `Draft prepared: ${outcome.status}, ${outcome.code} via ${outcome.decidingCheckId}`),
-    ...(b.networks ?? []).map((n) =>
-      db.prepare("INSERT OR IGNORE INTO network_addresses (asset_id, ruling_id, network, address, source, checked_at) VALUES (?, ?, ?, ?, 'analyst', ?)")
-        .bind(b.assetId, id, n.network.trim(), n.address.trim(), now)),
-    ...(company ? [db.prepare("INSERT INTO ruling_company (ruling_id, name, stock_ticker, exchange) VALUES (?, ?, ?, ?)")
-      .bind(id, company.name, company.stockTicker, company.exchange)] : []),
-    ...(metal ? [db.prepare("INSERT INTO ruling_metal (ruling_id, metal) VALUES (?, ?)").bind(id, metal)] : []),
-    ...(underlying ? [db.prepare("INSERT INTO ruling_underlying (ruling_id, underlying_asset_id, has_feature) VALUES (?, ?, ?)")
-      .bind(id, underlying.assetId, underlying.hasFeature ? 1 : 0)] : []),
-  ]);
-
-  // A copy the Scholar sent for its own ruling now has its own SCCF id: the original's list of copies names it.
-  // This holds whatever the result: a copy whose backing is lost is ruled without taking its original's status.
-  if (b.section === "WRAP" && b.underlyingAssetId) await linkOwnAsset(db, b.assetId, b.underlyingAssetId, b.networks ?? []);
-
-  // An unchanged re-review is confirmed under the Scholar's standing approval (his decision of 10 December 2026);
-  // anything else stays on the desk, and the reason is returned.
-  let standing: { confirmed: boolean; reason?: string } | undefined;
-  if (reviewType === "Re-review") {
-    try { await standingConfirm(db, id); standing = { confirmed: true }; }
-    catch (e) { if (e instanceof Refused) standing = { confirmed: false, reason: e.message }; else throw e; }
-  }
-  return c.json({ rulingId: id, ...outcome, ...(standing ? { standing } : {}) }, 201);
 });
 
 /** Checks that a token and ruling named in a request exist and belong together; returns what is wrong, or null. */
@@ -445,7 +181,7 @@ const WEB_PAGE = /^https?:\/\/[^\s"'<>]+$/i;
 analyst.post("/questions", async (c) => {
   const b = await c.req.json<{
     assetId?: string; rulingId?: string; question?: string; about?: string;
-    facts?: { text?: string; source?: string }[]; notFound?: string[]; options?: string[];
+    facts?: { text?: string; source?: string }[]; notFound?: string[]; options?: unknown[]; draft?: unknown; noRuling?: string;
     rule?: { checkId?: string; explanation?: string }; places?: { label?: string; url?: string; lookFor?: string }[];
   }>();
   const question = b.question?.trim() ?? "";
@@ -472,14 +208,16 @@ analyst.post("/questions", async (c) => {
   if (places.length < 1 || places.length > 5 || places.some((p) => !p.label || !WEB_PAGE.test(p.url) || p.lookFor.length < 10))
     return c.json(fail("places is required: one to five pages where the Scholar can check the point himself, each {label, url, lookFor}. `label` names the page (\"White paper\"), `url` is its full web address, `lookFor` says where to look on it and for what"), 422);
   const notFound = (Array.isArray(b.notFound) ? b.notFound : []).map((n) => String(n).trim()).filter(Boolean);
-  const options = Array.isArray(b.options) ? b.options.map((o) => String(o).trim()).filter(Boolean) : [];
-  if (b.options && (options.length < 2 || options.length > 5)) return c.json(fail("Give 2 to 5 options, or none"), 422);
+  // A question about a token comes with a finished ruling for each answer. Only a point that decides no ruling goes without.
+  const finished = !!b.assetId && !b.noRuling?.trim();
+  const labels = Array.isArray(b.options) ? b.options.map((o) => (typeof o === "string" ? o : String((o as { label?: unknown } | null)?.label ?? "")).trim()).filter(Boolean) : [];
+  if (!finished && b.options && (labels.length < 2 || labels.length > 5)) return c.json(fail("Give 2 to 5 options, or none"), 422);
   const problem = await unknownRefs(c.env.DB, b.assetId, b.rulingId, false);
   if (problem) return c.json(fail(problem), 422);
   // A question filed under the wrong token would have the Scholar's answer applied to that token.
   if (b.assetId) {
     const a = (await c.env.DB.prepare("SELECT name, ticker FROM assets WHERE id = ?").bind(b.assetId).first<{ name: string; ticker: string }>())!;
-    if (!namesToken(a, [question, about, ...facts.map((f) => f.text), ...options])) return c.json(fail(wrongToken(b.assetId, a, "question")), 422);
+    if (!namesToken(a, [question, about, ...facts.map((f) => f.text), ...labels])) return c.json(fail(wrongToken(b.assetId, a, "question")), 422);
     const codes = (question.match(/\b(H[12]|D[1-5]|R[1-57]|S1|[A-Z]{2,6}-\d+)\b/g) ?? []).filter((x) => !`${a.name} ${a.ticker}`.includes(x));
     if (codes.length) return c.json(fail(`Ask in plain words, without rulebook codes (${codes.join(", ")}). Codes belong in the options; the desk explains them there`), 422);
     // One question per token at a time: two could be answered differently.
@@ -487,10 +225,22 @@ analyst.post("/questions", async (c) => {
     if (asked) return c.json(fail(`A question on ${b.assetId} is already waiting for the Scholar (${asked.id}: "${asked.question}"). Do not ask again; go on to another token.`), 409);
   }
   const id = crypto.randomUUID();
-  await c.env.DB.prepare("INSERT INTO questions (id, asset_id, ruling_id, question, context, options_json) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(id, b.assetId ?? null, b.rulingId ?? null, question, JSON.stringify({ about, facts, notFound, rule, places }), options.length ? JSON.stringify(options) : null)
-    .run();
-  return c.json({ id }, 201);
+  let answers: Awaited<ReturnType<typeof prepareAnswers>> | null = null;
+  if (finished) {
+    try { answers = await prepareAnswers(c.env.DB, id, b.assetId!, b.draft, b.options); }
+    catch (e) {
+      if (e instanceof Conflict) return c.json(fail(e.message), 409);
+      if (e instanceof Refused) return c.json(fail(`${e.message} (A question that decides no ruling, such as a copy that does not exist, gives \`noRuling\`: the reason, instead of finished answers.)`), 422);
+      throw e;
+    }
+  }
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO questions (id, asset_id, ruling_id, question, context, options_json) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(id, b.assetId ?? null, b.rulingId ?? null, question, JSON.stringify({ about, facts, notFound, rule, places }), labels.length ? JSON.stringify(labels) : null),
+    ...(answers ? [answers.statement] : []),
+  ]);
+  // What each answer leads to, derived by the engine: the AI Analyst confirms that it is what it meant.
+  return c.json({ id, ...(answers ? { answers: answers.finished.map(({ label, status, code, decidingCheck }) => ({ label, status, code, decidingCheck })) } : {}) }, 201);
 });
 
 /** Registers a token from the market list (`unlisted`) so it can be reviewed. Takes the next SCCF id. */
