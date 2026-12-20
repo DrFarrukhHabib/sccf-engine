@@ -901,10 +901,10 @@ describe("the Checker on the desk", () => {
 
 describe("a question with finished answers on the desk", () => {
   it("is listed with the Checker until tested, replaces the token's draft on To do, and refuses a choice that is not shown", async () => {
-    await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('SCCF-0970', 'Finished Coin', 'FIN', 'GAME')").run();
-    await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES ('FIN-d', 'SCCF-0970', '1.0', 'Halal', 'H1', '2026-12-19')").run();
-    await db.prepare("INSERT INTO questions (id, asset_id, question, context) VALUES ('FIN-q', 'SCCF-0970', 'Is betting its core?', ?)").bind(JSON.stringify({ about: "A game.", facts: [], notFound: [] })).run();
-    await db.prepare("INSERT INTO question_drafts (question_id, asset_id, body, options, at) VALUES ('FIN-q', 'SCCF-0970', '{}', ?, '2026-12-20')")
+    await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('SCCF-FIN', 'Finished Coin', 'FIN', 'GAME')").run();
+    await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES ('FIN-d', 'SCCF-FIN', '1.0', 'Halal', 'H1', '2026-12-19')").run();
+    await db.prepare("INSERT INTO questions (id, asset_id, question, context) VALUES ('FIN-q', 'SCCF-FIN', 'Is betting its core?', ?)").bind(JSON.stringify({ about: "A game.", facts: [], notFound: [] })).run();
+    await db.prepare("INSERT INTO question_drafts (question_id, asset_id, body, options, at) VALUES ('FIN-q', 'SCCF-FIN', '{}', ?, '2026-12-20')")
       .bind(JSON.stringify([{ label: "A side feature", change: {}, status: "Halal", code: "H1", what: "a game token", why: "Betting is optional.", how: "Do not bet.", know: null, usageLine: "You may use it." }])).run();
     for (const p of ["/desk/queue", "/desk/questions"]) {
       const html = await (await desk(p)).text();
@@ -913,7 +913,7 @@ describe("a question with finished answers on the desk", () => {
       expect(html).not.toContain("/desk/rulings/FIN-d");
     }
     expect(await (await desk("/desk/rulings/FIN-d")).text()).toContain("is with the Checker");
-    await db.prepare("INSERT INTO question_checks (question_id, asset_id, question, verdict, summary, problems, opened, at) VALUES ('FIN-q', 'SCCF-0970', 'Is betting its core?', 'passed', 'Sources support it.', '[]', '[]', '2026-12-20')").run();
+    await db.prepare("INSERT INTO question_checks (question_id, asset_id, question, verdict, summary, problems, opened, at) VALUES ('FIN-q', 'SCCF-FIN', 'Is betting its core?', 'passed', 'Sources support it.', '[]', '[]', '2026-12-20')").run();
     for (const p of ["/desk/queue", "/desk/questions", "/desk/rulings/FIN-d"]) {
       const html = await (await desk(p)).text();
       expect(html).toContain("/desk/questions/FIN-q/choose");
