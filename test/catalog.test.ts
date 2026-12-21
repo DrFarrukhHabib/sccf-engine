@@ -18,7 +18,7 @@ describe("catalog v1.0", () => {
   it("loads version 1.0 with every live check", () => {
     expect(catalog.version).toBe("1.0");
     const all = Object.values(catalog.sections).flat();
-    expect(all).toHaveLength(116);
+    expect(all).toHaveLength(124);
     expect(all.map((c) => c.id)).toContain("NATIVE-R3");
   });
 
@@ -69,5 +69,25 @@ describe("catalogToSql", () => {
     for (const stmt of sql.split(";\n").filter((s) => s.trim())) await env.DB.prepare(stmt).run();
     const loaded = await loadCatalog(env.DB, "sql-test");
     expect(loaded.sections).toEqual(catalog.sections);
+  });
+});
+
+describe("H2 for a feature users must avoid (rule approved 21 December 2026)", () => {
+  it("each of the eight tables gives H2 when such a feature exists; anything earlier still decides first; unanswered stays H1", async () => {
+    const { loadCatalog, importCatalog } = await import("../src/catalog/load");
+    const { deriveOutcome } = await import("../src/rules/derive");
+    const { env } = await import("cloudflare:test");
+    const fixture = (await import("./fixtures/catalog-v1.json")).default as any;
+    await importCatalog(env.DB, fixture);
+    const cat = await loadCatalog(env.DB, "1.0");
+    for (const s of ["NATIVE", "LST", "RWA", "UTIL", "GAME", "FAN", "SOCIAL", "NFT"]) {
+      const ids = cat.sections[s].map((c) => c.id);
+      expect(ids.indexOf(`${s}-AVOID`), s).toBe(ids.findIndex((id) => cat.sections[s].find((c) => c.id === id)!.question.startsWith("Otherwise")) - 1);
+      const no = Object.fromEntries(cat.sections[s].filter((c) => !c.question.startsWith("Otherwise")).map((c) => [c.id, "no" as const]));
+      expect(deriveOutcome(cat, s, { ...no, [`${s}-AVOID`]: "yes" }), s).toMatchObject({ status: "Halal", code: "H2", decidingCheckId: `${s}-AVOID` });
+      const { [`${s}-AVOID`]: _, ...rest } = no;
+      expect(deriveOutcome(cat, s, rest).code, s).not.toBe("H2");
+    }
+    expect(deriveOutcome(cat, "UTIL", { "UTIL-1": "yes", "UTIL-AVOID": "yes" })).toMatchObject({ status: "Haram", code: "R4" });
   });
 });
