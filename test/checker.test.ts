@@ -110,6 +110,24 @@ describe("a return by the Checker", () => {
   });
 });
 
+describe("the fixes of 21 December 2026", () => {
+  it("serves the standing decisions, the bStocks decision among them", async () => {
+    const d = (await get("/checker/decisions")).decisions;
+    expect(d.find((x: any) => x.topic.includes("bStocks")).decision).toMatch(/does not by itself make ownership unconfirmed/);
+  });
+
+  it("a new draft naming an older ruling still replaces the token's open draft, so only one waits", async () => {
+    await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('CK-5', 'CK-5', 'CK-5', 'UTIL')").run();
+    await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES ('CK-5-pub', 'CK-5', '1.0', 'Halal', 'H1', '2026-12-01')").run();
+    await approve(db, "CK-5-pub", "Shariah Scholar");
+    const first = await draft("CK-5", { supersedes: "CK-5-pub" });
+    const second = await draft("CK-5", { supersedes: "CK-5-pub" });
+    expect(await db.prepare("SELECT supersedes FROM rulings WHERE id = ?").bind(second).first()).toEqual({ supersedes: first });
+    expect((await get("/checker/queue")).drafts.filter((x: any) => x.assetId === "CK-5").map((x: any) => x.rulingId)).toEqual([second]);
+    expect((await verdict(second, PASS)).status).toBe(201);
+  });
+});
+
 describe("what the Scholar sees", () => {
   it("a tag per draft, and a self-check when drafts wait too long", async () => {
     const tag = (v?: string) => String(CheckTag({ r: { check_verdict: v } })).replace(/<[^>]+>/g, "");

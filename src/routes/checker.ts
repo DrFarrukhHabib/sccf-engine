@@ -4,6 +4,7 @@ import { sameKey } from "./analyst";
 import { Refused } from "../review/approve";
 import { CHECK_BATCH, copyForCheck, draftForCheck, questionForCheck, recordCheck, recordCopyCheck, recordQuestionCheck, uncheckedCopies, uncheckedCount, uncheckedDrafts, uncheckedQuestions } from "../review/checker";
 import { loadCatalog } from "../catalog/load";
+import { STANDING } from "../rulebook";
 
 /**
  * The Checker's door. Separate from /analyst, so that its calls are never counted as the AI Analyst checking in and it
@@ -18,7 +19,7 @@ checker.use("*", async (c, next) => {
   c.header("Cache-Control", "no-store");
 });
 
-/** What is not yet checked, oldest first: questions, then drafts (up to 25 together), and copies (up to 15). `total` counts everything. */
+/** What is not yet checked, oldest first: questions, then drafts (up to 40 together), and copies (up to 15). `total` counts everything. */
 checker.get("/queue", async (c) => {
   const db = c.env.DB;
   const questions = await uncheckedQuestions(db);
@@ -32,6 +33,9 @@ checker.get("/drafts/:id", async (c) => {
 });
 
 /** The criteria tables, to confirm that the answers fit the questions. */
+/** The Scholar's standing decisions: read at the start of every run. A draft that follows one is right, even where a source alone might suggest otherwise. */
+checker.get("/decisions", (c) => c.json({ decisions: STANDING }));
+
 checker.get("/catalog", async (c) => {
   const catalog = await loadCatalog(c.env.DB, "1.0");
   const wanted = c.req.query("section")?.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);

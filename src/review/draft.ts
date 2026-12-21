@@ -119,8 +119,9 @@ export async function draftContext(db: D1Database, b: { assetId: string; superse
     const prev = await db.prepare("SELECT asset_id FROM rulings WHERE id = ?").bind(supersedes).first<{ asset_id: string }>();
     if (!prev || prev.asset_id !== b.assetId) throw new Refused(`supersedes must name an earlier ruling of ${b.assetId}`);
   }
-  // A redraft that names nothing replaces the token's open draft (unapproved, not returned, not already replaced).
-  if (!supersedes) {
+  // A new draft always replaces the token's open draft (unapproved, not returned, not already replaced), even when it
+  // names an older ruling: two open drafts of one token must never wait side by side (MindWaveDAO, 21 Dec 2026).
+  {
     const open = await db.prepare(
       `SELECT r.id FROM rulings r WHERE r.asset_id = ?
          AND NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = r.id AND s.role IN ('approved','standing'))
@@ -128,7 +129,7 @@ export async function draftContext(db: D1Database, b: { assetId: string; superse
          AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = r.id)
        ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`,
     ).bind(b.assetId).first<{ id: string }>();
-    if (open) supersedes = open.id;
+    if (open && open.id !== supersedes) supersedes = open.id;
   }
   // With no open draft, a re-review replaces the token's published ruling: link it, so the two can be compared.
   if (!supersedes) {

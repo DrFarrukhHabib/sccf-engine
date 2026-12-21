@@ -13,7 +13,7 @@ export const CHECKER_RETURN = "Returned by the Checker";
 export const MAX_RETURNS = 2;
 /** Who returned a copy check, in the record of copy decisions. */
 export const CHECKER_NAME = "The Checker";
-export const CHECK_BATCH = 25;
+export const CHECK_BATCH = 40;
 export const COPY_BATCH = 15;
 
 export type Verdict = "passed" | "returned" | "attention";
