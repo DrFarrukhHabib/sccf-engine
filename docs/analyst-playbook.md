@@ -65,7 +65,7 @@ The Scholar is an expert in Shariah, not in crypto, and the token is new to him.
   - `reasoning`: two or three sentences on why the rulebook gives this result.
   - `codes`, `section`, `evidence`, `feature`, `company` or `metal` only where this answer differs from `draft`.
 
-Offer only answers a careful scholar could really choose. When a fact could not be found, one answer is usually "It cannot be known" (`not_found`). The engine derives each result itself and returns it: if one is not what you meant, the label and the answer disagree, so log a `Note` event and say it in your final summary. If nothing offered fits, he writes a note and you prepare the token again.
+Offer only answers a careful scholar could really choose, and never one the Scholar has already ruled out in an earlier answer on the token or in a standing decision. When a fact could not be found, one answer is usually "It cannot be known" (`not_found`). The engine derives each result itself and returns it: if one is not what you meant, the label and the answer disagree, so log a `Note` event and say it in your final summary. If nothing offered fits, he writes a note and you prepare the token again.
 
 **Questions that decide no ruling** (a copy that does not exist, a list entry that cannot be done): send `noRuling` with the reason, leave out `draft`, and give `options` as plain strings, or none.
 

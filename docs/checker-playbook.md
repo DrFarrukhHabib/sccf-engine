@@ -10,14 +10,19 @@ Base URL: `https://sccf-engine.doctorfarrukhhabib.workers.dev/checker`. In the S
 
 | Call | Use |
 | --- | --- |
-| `GET /queue` | `{total, questions, drafts, copies}`: what is not yet checked, oldest first. Questions and drafts together up to 25, copies up to 15. |
+| `GET /queue` | `{total, questions, drafts, copies}`: what is not yet checked, oldest first. Questions and drafts together up to 40, copies up to 15. |
 | `GET /drafts/:rulingId` | One draft in full: token, result, answers with evidence and sources, briefing, public text, addresses, the published ruling, the Scholar's latest instruction on the token, your earlier checks. |
+| `GET /decisions` | The Scholar's standing decisions. Read them at the start of every run. |
 | `GET /catalog?section=ZERO,FIAT` | The exact questions of a table. |
 | `POST /drafts/:rulingId` | Your verdict: `{verdict, summary, problems, opened}`. One per draft; it cannot be changed. |
 | `GET /questions/:questionId` | One question in full: the question and its background (what the token is, facts, what was not found, the rule, places to check), the shared research, and each finished answer with its result and the text users would read. |
 | `POST /questions/:questionId` | Your verdict on it, in the same form. |
 | `GET /copies/:checkId` | One copy check in full. |
 | `POST /copies/:checkId` | Your verdict on it, in the same form. |
+
+## Start of every run
+
+`GET /decisions` and read every standing decision before the first item. A draft or question that follows one of them is right on that point: never return it for following a decision, even when a source alone might suggest otherwise. The Scholar's latest instruction on the token itself (`scholarInstruction`) binds in the same way.
 
 ## Order
 
@@ -42,6 +47,8 @@ The Scholar has never heard of the token and does not have the rulebook open. He
 2. **Not found.** Look once yourself for each thing the AI Analyst could not find. If a page settles the question, return it: the Scholar should not be asked what a page answers.
 3. **The question itself.** One clear point, in everyday English a person outside crypto understands, with technical words explained and no rulebook codes. The background gives enough to answer it. Return a question he could not answer from what he is shown.
 4. **Each answer.** Its label, its result, its reasoning and its text for users agree with each other and fit that answer only. The text states nothing the sources do not show. The answers together cover what he could reasonably decide.
+
+5. **Nothing he has ruled out.** If an answer offered contradicts his earlier instruction on the token (`scholarInstruction`) or a standing decision, return the question: he should never be offered an answer he has already rejected.
 
 Do not say which answer is right: that is his judgment.
 
