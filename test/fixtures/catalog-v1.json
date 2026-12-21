@@ -380,6 +380,19 @@
    "section": "Native coins"
   },
   {
+   "id": "NATIVE-AVOID",
+   "type": "Status",
+   "question": "Does the token or its platform offer an optional feature that is not permissible, which users can avoid, and on which the token's value does not depend (for example interest-paying staking, betting, blind boxes, or interest-based lending)? Rules that apply to every token of this kind do not count.",
+   "ifYes": "Halal, H2: avoid that feature, named in the users' text",
+   "ifNotFound": null,
+   "evidence": "The feature, and why the token's value does not depend on it",
+   "reReview": true,
+   "tile": "4 Rewards and use",
+   "publicLine": "This token is permissible, with a condition: avoid the feature named below.",
+   "judgment": false,
+   "section": "Native coins"
+  },
+  {
    "id": "NATIVE-4",
    "type": "Status",
    "question": "Otherwise",
@@ -575,6 +588,19 @@
    "section": "Liquid staking and restaking"
   },
   {
+   "id": "LST-AVOID",
+   "type": "Status",
+   "question": "Does the token or its platform offer an optional feature that is not permissible, which users can avoid, and on which the token's value does not depend (for example interest-paying staking, betting, blind boxes, or interest-based lending)? Rules that apply to every token of this kind do not count.",
+   "ifYes": "Halal, H2: avoid that feature, named in the users' text",
+   "ifNotFound": null,
+   "evidence": "The feature, and why the token's value does not depend on it",
+   "reReview": true,
+   "tile": "4 Rewards and use",
+   "publicLine": "This token is permissible, with a condition: avoid the feature named below.",
+   "judgment": false,
+   "section": "Liquid staking and restaking"
+  },
+  {
    "id": "LST-5",
    "type": "Status",
    "question": "Otherwise (validation rewards, network fees, tips, participation-based gifts; the user keeps ownership)",
@@ -744,6 +770,19 @@
    "section": "Real-world-asset platforms"
   },
   {
+   "id": "RWA-AVOID",
+   "type": "Status",
+   "question": "Does the token or its platform offer an optional feature that is not permissible, which users can avoid, and on which the token's value does not depend (for example interest-paying staking, betting, blind boxes, or interest-based lending)? Rules that apply to every token of this kind do not count.",
+   "ifYes": "Halal, H2: avoid that feature, named in the users' text",
+   "ifNotFound": null,
+   "evidence": "The feature, and why the token's value does not depend on it",
+   "reReview": true,
+   "tile": "4 Rewards and use",
+   "publicLine": "This token is permissible, with a condition: avoid the feature named below.",
+   "judgment": false,
+   "section": "Real-world-asset platforms"
+  },
+  {
    "id": "RWA-3",
    "type": "Status",
    "question": "Otherwise (halal assets sizeable, or mix unknown and not seen as haram)",
@@ -874,6 +913,19 @@
    "section": "Utility tokens"
   },
   {
+   "id": "UTIL-AVOID",
+   "type": "Status",
+   "question": "Does the token or its platform offer an optional feature that is not permissible, which users can avoid, and on which the token's value does not depend (for example interest-paying staking, betting, blind boxes, or interest-based lending)? Rules that apply to every token of this kind do not count.",
+   "ifYes": "Halal, H2: avoid that feature, named in the users' text",
+   "ifNotFound": null,
+   "evidence": "The feature, and why the token's value does not depend on it",
+   "reReview": true,
+   "tile": "4 Rewards and use",
+   "publicLine": "This token is permissible, with a condition: avoid the feature named below.",
+   "judgment": false,
+   "section": "Utility tokens"
+  },
+  {
    "id": "UTIL-3",
    "type": "Status",
    "question": "Otherwise",
@@ -926,6 +978,19 @@
    "section": "Gaming tokens"
   },
   {
+   "id": "GAME-AVOID",
+   "type": "Status",
+   "question": "Does the token or its platform offer an optional feature that is not permissible, which users can avoid, and on which the token's value does not depend (for example interest-paying staking, betting, blind boxes, or interest-based lending)? Rules that apply to every token of this kind do not count.",
+   "ifYes": "Halal, H2: avoid that feature, named in the users' text",
+   "ifNotFound": null,
+   "evidence": "The feature, and why the token's value does not depend on it",
+   "reReview": true,
+   "tile": "4 Rewards and use",
+   "publicLine": "This token is permissible, with a condition: avoid the feature named below.",
+   "judgment": false,
+   "section": "Gaming tokens"
+  },
+  {
    "id": "GAME-3",
    "type": "Status",
    "question": "Otherwise",
@@ -974,6 +1039,19 @@
    "reReview": true,
    "tile": "3 Core Shariah test",
    "publicLine": "There are proven findings of fraud or manipulation, so the token should be avoided.",
+   "judgment": false,
+   "section": "Fan tokens"
+  },
+  {
+   "id": "FAN-AVOID",
+   "type": "Status",
+   "question": "Does the token or its platform offer an optional feature that is not permissible, which users can avoid, and on which the token's value does not depend (for example interest-paying staking, betting, blind boxes, or interest-based lending)? Rules that apply to every token of this kind do not count.",
+   "ifYes": "Halal, H2: avoid that feature, named in the users' text",
+   "ifNotFound": null,
+   "evidence": "The feature, and why the token's value does not depend on it",
+   "reReview": true,
+   "tile": "4 Rewards and use",
+   "publicLine": "This token is permissible, with a condition: avoid the feature named below.",
    "judgment": false,
    "section": "Fan tokens"
   },
@@ -1039,6 +1117,19 @@
    "reReview": true,
    "tile": "3 Core Shariah test",
    "publicLine": "There are proven findings of fraud or manipulation, so the token should be avoided.",
+   "judgment": false,
+   "section": "Social or creator tokens"
+  },
+  {
+   "id": "SOCIAL-AVOID",
+   "type": "Status",
+   "question": "Does the token or its platform offer an optional feature that is not permissible, which users can avoid, and on which the token's value does not depend (for example interest-paying staking, betting, blind boxes, or interest-based lending)? Rules that apply to every token of this kind do not count.",
+   "ifYes": "Halal, H2: avoid that feature, named in the users' text",
+   "ifNotFound": null,
+   "evidence": "The feature, and why the token's value does not depend on it",
+   "reReview": true,
+   "tile": "4 Rewards and use",
+   "publicLine": "This token is permissible, with a condition: avoid the feature named below.",
    "judgment": false,
    "section": "Social or creator tokens"
   },
@@ -1117,6 +1208,19 @@
    "reReview": true,
    "tile": "3 Core Shariah test",
    "publicLine": "There are proven findings of fraud or manipulation, so the NFT should be avoided.",
+   "judgment": false,
+   "section": "NFTs"
+  },
+  {
+   "id": "NFT-AVOID",
+   "type": "Status",
+   "question": "Does the token or its platform offer an optional feature that is not permissible, which users can avoid, and on which the token's value does not depend (for example interest-paying staking, betting, blind boxes, or interest-based lending)? Rules that apply to every token of this kind do not count.",
+   "ifYes": "Halal, H2: avoid that feature, named in the users' text",
+   "ifNotFound": null,
+   "evidence": "The feature, and why the token's value does not depend on it",
+   "reReview": true,
+   "tile": "4 Rewards and use",
+   "publicLine": "This token is permissible, with a condition: avoid the feature named below.",
    "judgment": false,
    "section": "NFTs"
   },
