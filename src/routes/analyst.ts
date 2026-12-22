@@ -88,6 +88,9 @@ export const REDRAFTS_SQL = `SELECT q.id AS questionId, q.asset_id AS assetId, a
   WHERE q.answer IS NOT NULL AND (q.question LIKE 'Returned by the Scholar%' OR q.question LIKE 'Reopened by the Scholar%' OR q.question LIKE 'Returned by the Checker%')
     AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.asset_id = q.asset_id AND n.created_at > q.answered_at)
     AND NOT EXISTS (SELECT 1 FROM questions w WHERE w.asset_id = q.asset_id AND w.answer IS NULL) -- already asked about
+    -- Settled: the Scholar approved a ruling of the token after the note (MindWaveDAO, 22 Dec 2026: returned by the
+    -- Checker at 04:45, then approved by him).
+    AND NOT EXISTS (SELECT 1 FROM rulings n JOIN signatures s ON s.ruling_id = n.id AND s.role = 'approved' WHERE n.asset_id = q.asset_id AND s.at > q.answered_at)
   ORDER BY q.answered_at`;
 
 analyst.get("/queue", async (c) => {
