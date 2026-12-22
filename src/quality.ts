@@ -238,7 +238,7 @@ export async function qualityView(db: D1Database): Promise<QualityView> {
   const live = (q?.findings ?? []).filter((f) => f.tokens.every((t) => current.has(t.rulingId)));
   const why = (f: Finding) =>
     f.tokens.some((t) => asked.has(t.assetId)) ? "a question on it is waiting; decide it there"
-      : f.tokens.some((t) => drafted.has(t.assetId)) ? "a new draft is on To do; decide it there"
+      : f.tokens.some((t) => drafted.has(t.assetId)) ? "a new draft is waiting; decide it in the Inbox"
       : f.tokens.some((t) => sent.has(t.assetId)) ? "being redrafted"
       : f.check === "missing" ? "the AI Analyst is completing it" : null;
   const undecided = live.filter((f) => !done.has(f.key)).map((f) => ({ ...f, why: why(f) }));

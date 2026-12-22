@@ -12,6 +12,7 @@ import { suggestion, type CheckFacts } from "../copies";
 import { CHECKS, type QualityView, type TokenRef } from "../quality";
 import { DETAIL_FIELDS } from "../details";
 import type { FinishedAnswer } from "../review/answers";
+import type { Stage, StoryLine, TokenRow } from "../tokens";
 import { Address, AnySource, CheckYourself, type Place, RichText, type Rule, RuleBox, safeUrl, SourceLink } from "./explain";
 
 type Row = Record<string, any>;
@@ -192,7 +193,7 @@ const DraftTable = ({ rows, approve = false, back = "/desk/queue" }: { rows: Row
 const pct = (n: number, total: number) => (total ? Math.round((n / total) * 1000) / 10 : 0);
 
 /** The newest wave's progress bar, the fast lane, the Scholar's token requests and the two forms. */
-const WavePanel = ({ progress, fastLane, asked }: { progress: WaveProgress | null; fastLane: number; asked: Row[] }) => (
+const WavePanel = ({ progress, fastLane, asked, back = "/desk/queue" }: { progress: WaveProgress | null; fastLane: number; asked: Row[]; back?: string }) => (
   <Section cls="s-main" title={progress ? `Top ${progress.size} list` : "Top tokens list"}>
     {progress ? (
       <>
@@ -211,6 +212,7 @@ const WavePanel = ({ progress, fastLane, asked }: { progress: WaveProgress | nul
     ) : <p class="empty">No list has been fixed yet.</p>}
     <div class="forms">
       <form method="post" action="/desk/requests/token" class="card">
+        <input type="hidden" name="back" value={back} />
         <h3 style="margin-top:0">Ask for a token</h3>
         <p class="muted" style="margin:0 0 8px">It goes to the front of the AI Analyst's next run.</p>
         <div class="row2"><input name="name" placeholder="Name, e.g. World Liberty USD" required /><input name="ticker" placeholder="Ticker" required /></div>
@@ -229,9 +231,10 @@ const WavePanel = ({ progress, fastLane, asked }: { progress: WaveProgress | nul
         )}
       </form>
       <form method="post" action="/desk/waves" class="card">
+        <input type="hidden" name="back" value={back} />
         <h3 style="margin-top:0">Fix the next list</h3>
         <p class="muted" style="margin:0 0 8px">When this list is done, fix a new one from the latest ranking. Tokens already reviewed are skipped.</p>
-        <div class="row2"><input name="size" type="number" min="1" max="5000" value="1000" required /><button class="ghost">Fix list</button></div>
+        <div class="row2"><input name="size" type="number" min="1" max="5000" value="500" required /><button class="ghost">Fix list</button></div>
       </form>
     </div>
   </Section>
@@ -284,7 +287,7 @@ export const QueuePage = ({ drafts, returned, questions, approved, eligible: _el
         <a class="tile" href="#questions" style="--c:var(--q)"><b>{asked_.length}</b><span>Questions waiting</span></a>
         <a class="tile" href="#changed" style="--c:var(--chg)"><b>{changed.length}</b><span>Drafts changed or new</span></a>
         <a class="tile" href="#matching" style="--c:var(--ok)"><b>{same.length}</b><span>Drafts that match</span></a>
-        <a class="tile" href="/desk/library" style="--c:var(--lib)"><b>{approved}</b><span>Approved tokens</span></a>
+        <a class="tile" href="/desk/tokens" style="--c:var(--lib)"><b>{approved}</b><span>Approved tokens</span></a>
       </div>
 
       <WavePanel progress={progress} fastLane={fastLane} asked={asked} />
@@ -420,12 +423,30 @@ const Briefing = ({ json }: { json: string | null }) => {
 
 const ANSWER_LABEL: Record<string, string> = { yes: "Yes", no: "No", not_found: "Not found" };
 
+/** Corrects a token's name, ticker or ids at once, with a note. No review is redone. */
+const DetailsForm = ({ r, back }: { r: Row; back?: string }) => (
+        <form method="post" action={`/desk/assets/${r.asset_id}/details`} style="margin-top:8px">
+          {back ? <input type="hidden" name="back" value={back} /> : <input type="hidden" name="rulingId" value={r.id} />}
+          <p class="muted" style="margin:0 0 8px">Each box shows the current value. Change only what is wrong.</p>
+          <div class="row2">
+            <label class="field">Name<input name="name" value={r.name} required /></label>
+            <label class="field">Ticker<input name="ticker" value={r.ticker} required /></label>
+          </div>
+          <div class="row2" style="margin-top:8px">
+            <label class="field">CoinGecko id <span class="muted">(the "API id" on the token's CoinGecko page, e.g. telcoin-2; empty if none)</span><input name="coingeckoId" value={r.coingecko_id ?? ""} /></label>
+            <label class="field">CoinMarketCap id <span class="muted">(a number; empty if none)</span><input name="cmcId" value={r.cmc_id ?? ""} /></label>
+          </div>
+          <label class="field" style="margin-top:8px">Note <span class="muted">(required: what was wrong, and where the right value comes from)</span><input name="note" required /></label>
+          <p style="margin:8px 0 0"><button>Save the correction</button></p>
+        </form>
+);
+
 export const RulingPage = ({ r, checks, changes, previous, previousPublished = false, isOpen, questions, decidingText, publicText = null, networks = [], published = false, detailChanges = [] }: {
   r: Row; checks: Row[]; changes: Change[] | null; previous: Row | null; previousPublished?: boolean; isOpen: boolean; questions: Row[]; decidingText: string | null;
   publicText?: Row | null; networks?: Row[]; published?: boolean; detailChanges?: Row[];
 }) => (
-  <Layout title={`${r.name} (${r.ticker})`} active="/desk/queue">
-    <a class="back" href="/desk/queue">← Back to To do</a>
+  <Layout title={`${r.name} (${r.ticker})`} active="/desk/tokens">
+    <a class="back" href={`/desk/tokens/${r.asset_id}`}>← {r.name}: the token's record</a>
 
     <Section cls="s-main" title="Result">
       <div class="hero">
@@ -541,20 +562,7 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
       </table>
       <details style="margin-top:10px">
         <summary>Correct these details</summary>
-        <form method="post" action={`/desk/assets/${r.asset_id}/details`} style="margin-top:8px">
-          <input type="hidden" name="rulingId" value={r.id} />
-          <p class="muted" style="margin:0 0 8px">Each box shows the current value. Change only what is wrong.</p>
-          <div class="row2">
-            <label class="field">Name<input name="name" value={r.name} required /></label>
-            <label class="field">Ticker<input name="ticker" value={r.ticker} required /></label>
-          </div>
-          <div class="row2" style="margin-top:8px">
-            <label class="field">CoinGecko id <span class="muted">(the "API id" on the token's CoinGecko page, e.g. telcoin-2; empty if none)</span><input name="coingeckoId" value={r.coingecko_id ?? ""} /></label>
-            <label class="field">CoinMarketCap id <span class="muted">(a number; empty if none)</span><input name="cmcId" value={r.cmc_id ?? ""} /></label>
-          </div>
-          <label class="field" style="margin-top:8px">Note <span class="muted">(required: what was wrong, and where the right value comes from)</span><input name="note" required /></label>
-          <p style="margin:8px 0 0"><button>Save the correction</button></p>
-        </form>
+        <DetailsForm r={r} />
       </details>
       {detailChanges.length > 0 && (
         <table style="margin-top:10px">
@@ -586,7 +594,7 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
 );
 
 export const CardPage = ({ r, card }: { r: Row; card: PublicCard }) => (
-  <Layout title={`${r.name} (${r.ticker})`} active="/desk/queue">
+  <Layout title={`${r.name} (${r.ticker})`} active="/desk/tokens">
     <a class="back" href={`/desk/rulings/${r.id}`}>← Back to the draft</a>
     <Section cls="s-main" title="Public card">
       <p><Status status={card.statusLabel} big /></p>
@@ -760,45 +768,6 @@ export const RulebookPage = ({ catalog }: { catalog: Catalog }) => {
   );
 };
 
-export const LibraryPage = ({ rows }: { rows: Row[] }) => {
-  const count = (s: string) => rows.filter((r) => r.status === s).length;
-  return (
-    <Layout title="Approved tokens" active="/desk/library">
-      <Section cls="s-lib" title="Results at a glance" hint="Click a result to show only those tokens in the list below; click it again to show all.">
-        <StatusDonut total={rows.length} parts={[
-          { label: "Halal", n: count("Halal"), color: "var(--halal)" },
-          { label: "Doubtful", n: count("Doubtful"), color: "var(--doubt)" },
-          { label: "Haram", n: count("Haram"), color: "var(--haram)" },
-          { label: "Check the company", n: count("Check the company"), color: "var(--check)" },
-        ]} />
-      </Section>
-      <p class="muted"><a href="/desk/quality">Data check</a> · <a href="/desk/networks">Network names and swap chains</a></p>
-      <Section cls="s-lib" title="All approved tokens" count={rows.length}>
-        {rows.length === 0 ? <p class="empty">Nothing here.</p> : (<>
-          <div class="libbar">
-            <input id="lib-search" type="search" placeholder="Search by name or ticker, e.g. Bitcoin or BTC" autocomplete="off" />
-            <span id="lib-shown" class="muted"></span>
-          </div>
-          <table class="sortable" id="lib-table" data-page-size="100">
-            <thead><tr><th data-sortable>Token</th><th data-sortable>Class</th><th data-sortable>Result</th><th data-sortable>Approved</th></tr></thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr data-status={r.status}>
-                  <td class="token" data-sort={String(r.name ?? "").toLowerCase()}><a href={`/desk/rulings/${r.ruling_id}`}>{r.name} ({r.ticker})</a><br /><span class="muted">{r.id}</span></td>
-                  <td>{r.class}</td>
-                  <td data-sort={resultKey(r.status, r.code)}><Status status={r.status} code={r.code} /></td>
-                  <td>{String(r.approved ?? "").slice(0, 10)}{r.approved_how === "standing" && <><br /><span class="muted" title="An unchanged re-review, confirmed under your standing approval">confirmed automatically</span></>}{r.reopened ? <><br /><span class="flag" title="You sent it for redrafting; this ruling stays public until you approve the new one">being redrafted</span></> : null}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div id="lib-pager" class="pager"></div>
-        </>)}
-      </Section>
-    </Layout>
-  );
-};
-
 const chainNames = (json: string): string => {
   try { return (JSON.parse(json) as number[]).map((id) => SWAP_CHAINS.find((c) => c.chainId === id)?.name ?? String(id)).join(", "); }
   catch { return ""; }
@@ -922,8 +891,8 @@ const RedraftHere = ({ id, back }: { id: string; back: string }) => (
 export const QualityPage = ({ v }: { v: QualityView }) => {
   const left = v.left;
   return (
-    <Layout title="Data check" active="/desk/library">
-      <a class="back" href="/desk/library">← Approved</a>
+    <Layout title="Data check" active="/desk/system">
+      <a class="back" href="/desk/system">← System</a>
       <Section cls="s-main" title="Data check" hint="Every morning the engine looks over all published rulings. It only reports: nothing here changes a ruling. To correct one, open it and use Reopen, or Token details.">
         <p>{v.q ? <>Last run: <b>{dubaiTime(v.q.at)}</b> (Dubai), {v.q.rulings} published rulings.</> : "It has not run yet."}</p>
         <form method="post" action="/desk/quality/run"><button>Check now</button></form>
@@ -1006,8 +975,8 @@ export const NetworksPage = ({ rows }: { rows: Row[] }) => {
     </table>
   );
   return (
-    <Layout title="Network names" active="/desk/library">
-      <a class="back" href="/desk/library">← Approved</a>
+    <Layout title="Network names" active="/desk/system">
+      <a class="back" href="/desk/system">← System</a>
       <Section cls="s-lib" title="Names that map to a swap chain" count={mapped.length}
         hint="These names are read as one of the six swap chains, and their addresses carry that chainId in the API.">
         {mapped.length === 0 ? <p class="empty">Nothing here.</p> : <Table list={mapped} withChain />}
@@ -1048,7 +1017,8 @@ export const RulesPage = ({ rows }: { rows: Row[] }) => {
     </div>
   );
   return (
-    <Layout title="Rule change requests" active="/desk/rules">
+    <Layout title="Rule change requests" active="/desk/rulebook">
+      <a class="back" href="/desk/rulebook">← Rulebook</a>
       <Section cls="s-q" num="1" title="Waiting for your decision" count={open.length}
         hint="Changes to the Decision Tables. Once you approve one, Claude applies the exact proposed wording and re-checks the tokens it affects.">
         {open.length === 0 ? <p class="empty">Nothing here.</p> : open.map((r) => <Proposal r={r} />)}
@@ -1134,14 +1104,14 @@ export const KeysPage = ({ clients, newKey, name }: { clients: Row[]; newKey?: s
 // The Inbox (redesign step 2, 22 December 2026): the one place for decisions. One item at a time, everything needed to
 // decide beside it, and the same actions as before. What is still with the AI Analyst or the Checker only counts here.
 
-export type InboxKind = "question" | "draft" | "copy" | "link" | "point" | "spot";
+export type InboxKind = "question" | "draft" | "copy" | "link" | "point" | "spot" | "rule";
 export interface InboxItem { key: string; kind: InboxKind; name: string; ticker: string; row: Row }
 export interface InboxDraft { r: Row; checks: Row[]; decidingText: string | null; publicText: Row | null; networks: Row[] }
 
 const KIND_LABEL: Record<InboxKind, string> = {
-  question: "A question", draft: "A draft", copy: "A copy", link: "A wrapped token", point: "Data check", spot: "Spot-check",
+  question: "A question", draft: "A draft", copy: "A copy", link: "A wrapped token", point: "Data check", spot: "Spot-check", rule: "A rule change",
 };
-const KIND_ICON: Record<InboxKind, string> = { question: "?", draft: "✎", copy: "⧉", link: "⧉", point: "!", spot: "✓" };
+const KIND_ICON: Record<InboxKind, string> = { question: "?", draft: "✎", copy: "⧉", link: "⧉", point: "!", spot: "✓", rule: "§" };
 
 const monogram = (ticker: string) => (ticker || "?").replace(/[^\p{L}\p{N}]/gu, "").slice(0, 4).toUpperCase() || "?";
 const Coin = ({ ticker, status, size = 48 }: { ticker: string; status?: string | null; size?: number }) => {
@@ -1167,9 +1137,9 @@ const DraftActions = ({ r, back }: { r: Row; back: string }) => (
   </div>
 );
 
-const PublicText = ({ status, t }: { status: string; t: Row | null }) => t ? (
+const PublicText = ({ status, t, title = "What users will read" }: { status: string; t: Row | null; title?: string }) => t ? (
   <div class={`users-read u-${status.split(" ")[0]}`}>
-    <p class="ur-head"><span>What users will read</span><b>{status}</b></p>
+    <p class="ur-head"><span>{title}</span><b>{status}</b></p>
     <div class="ur-body">
       {t.usage_line && <p><b>{t.usage_line}</b></p>}
       <p><span class="muted">What it is:</span> {t.what}</p>
@@ -1298,14 +1268,34 @@ const SpotDecision = ({ t }: { t: Row }) => (
   </>
 );
 
-export const InboxPage = ({ items, selected, draft, onTheWay, health }: {
-  items: InboxItem[]; selected: InboxItem | null; draft: InboxDraft | null;
-  onTheWay: { checker: number; analyst: number; nextRun: string }; health: Health | null;
+const RuleDecision = ({ r }: { r: Row }) => (
+  <>
+    {r.current && <div class="ib-panel"><p class="muted">Now</p><p>{r.current}</p></div>}
+    <div class="ib-panel"><p class="muted">Proposed</p><p><b>{r.proposed}</b></p></div>
+    <ul class="facts">
+      {r.where_text && <li><span>Where</span><div>{r.where_text}</div></li>}
+      {r.reason && <li><span>Why</span><div>{r.reason}</div></li>}
+      {r.affects && <li><span>Tokens affected</span><div>{r.affects}</div></li>}
+    </ul>
+    <form method="post" action={`/desk/rules/${r.id}/decide`}>
+      <input type="hidden" name="back" value="/desk/inbox" />
+      <label class="field">Note (optional) <textarea name="note" rows={2}></textarea></label>
+      <div class="decide">
+        <button class="big-go grow" name="decision" value="approved">✓ Approve the change</button>
+        <button class="big-ghost grow" name="decision" value="rejected">Reject</button>
+      </div>
+    </form>
+  </>
+);
+
+export const InboxPage = ({ items, selected, draft, onTheWay, health, matching = [] }: {
+  items: InboxItem[]; selected: InboxItem | null; draft: InboxDraft | null; matching?: { name: string }[];
+  onTheWay: { checker: number; copies: number; analyst: number; nextRun: string }; health: Health | null;
 }) => {
   const n = items.length, ring = 2 * Math.PI * 30;
   const what = selected && (selected.kind === "question" ? selected.row.question : selected.kind === "draft" ? "Do you agree with this ruling?"
     : selected.kind === "copy" ? `Should it follow the ruling of ${selected.row.original_name}?` : selected.kind === "link" ? `Is it a copy of ${selected.row.original_name}?`
-    : selected.kind === "point" ? (selected.row.tokens.length > 1 ? "The data check found these together. Is everything right?" : "The data check found this. Is the ruling right?")
+    : selected.kind === "rule" ? "Do you approve this change to the rulebook?" : selected.kind === "point" ? (selected.row.tokens.length > 1 ? "The data check found these together. Is everything right?" : "The data check found this. Is the ruling right?")
     : "Does this published ruling look right?");
   return (
     <Layout title="Inbox" active="/desk/inbox">
@@ -1326,13 +1316,21 @@ export const InboxPage = ({ items, selected, draft, onTheWay, health }: {
               <span class="k" aria-hidden="true">{KIND_ICON[it.kind]}</span>
             </a>
           ))}
+          {matching.length > 1 && (
+            <form method="post" action="/desk/approve-matching" class="ib-many">
+              <input type="hidden" name="back" value="/desk/inbox" />
+              <details><summary>{matching.length} drafts only confirm the earlier result</summary><p class="muted">{matching.map((m) => m.name).join(", ")}. Same result as before, High confidence, passed by the Checker.</p></details>
+              <button class="big-go">✓ Approve these {matching.length}</button>
+            </form>
+          )}
           <p class="ib-way-h">On the way to you</p>
           <div class="ib-way">
-            <a href="/desk/queue#testing"><b>{onTheWay.checker}</b><span>with the Checker</span></a>
-            <a href="/desk/queue#returned"><b>{onTheWay.analyst}</b><span>being redrafted</span></a>
+            <a href="/desk/tokens#checker"><b>{onTheWay.checker}</b><span>with the Checker</span></a>
+            <a href="/desk/tokens#analyst"><b>{onTheWay.analyst}</b><span>with the AI Analyst</span></a>
           </div>
+          {onTheWay.copies > 0 && <p class="muted" style="margin:10px 0 0">The Checker also has {onTheWay.copies} {onTheWay.copies === 1 ? "copy" : "copies"} to test.</p>}
           <p class="muted" style="margin:10px 0 0">The AI Analyst runs next {onTheWay.nextRun}.</p>
-          {health && health.level !== "green" && <p style="margin:10px 0 0"><a class="flag" href="/desk/queue">The engine needs a look: see To do</a></p>}
+          {health && health.level !== "green" && <p style="margin:10px 0 0"><a class="flag" href="/desk/system">The engine needs a look: see System</a></p>}
         </aside>
         <section class="ib-main">
           {!selected ? (
@@ -1341,8 +1339,8 @@ export const InboxPage = ({ items, selected, draft, onTheWay, health }: {
             <>
               <div class="ib-head">
                 <Coin ticker={selected.ticker} status={selected.kind === "draft" ? selected.row.status : null} size={72} />
-                <div class="grow"><h2>{selected.name}</h2><span class="muted">{KIND_LABEL[selected.kind]}{selected.ticker ? ` · ${selected.ticker}` : ""}</span></div>
-                {selected.kind === "draft" && <a class="src" href={`/desk/rulings/${selected.row.id}`}>Full record</a>}
+                <div class="grow"><h2>{selected.name}</h2><span class="muted">{KIND_LABEL[selected.kind]}{selected.ticker && selected.kind !== "rule" ? ` · ${selected.ticker}` : ""}</span></div>
+                {(selected.kind === "draft" || selected.kind === "question") && selected.row.asset_id && <a class="src" href={`/desk/tokens/${selected.row.asset_id}`}>The token's record</a>}
               </div>
               {selected.kind === "question" ? <QuestionBox q={selected.row} back="/desk/inbox" /> : (
                 <>
@@ -1350,6 +1348,7 @@ export const InboxPage = ({ items, selected, draft, onTheWay, health }: {
                   {selected.kind === "draft" && draft ? <DraftDecision d={draft} />
                     : selected.kind === "copy" ? <CopyDecision k={selected.row} />
                     : selected.kind === "link" ? <LinkDecision l={selected.row} />
+                    : selected.kind === "rule" ? <RuleDecision r={selected.row} />
                     : selected.kind === "point" ? <PointDecision p={selected.row} />
                     : selected.kind === "spot" ? <SpotDecision t={selected.row} /> : null}
                 </>
@@ -1358,6 +1357,167 @@ export const InboxPage = ({ items, selected, draft, onTheWay, health }: {
           )}
         </section>
       </div>
+    </Layout>
+  );
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Tokens and System (redesign step 3, 22 December 2026).
+
+const STAGE: Record<Stage, { label: string; step: number }> = {
+  you: { label: "Waiting for you", step: 3 }, checker: { label: "With the Checker", step: 2 }, analyst: { label: "With the AI Analyst", step: 1 },
+  published: { label: "Published", step: 4 }, none: { label: "Not rated", step: 0 },
+};
+/** Where a token is on its way: AI Analyst, Checker, you, published. */
+const StageMark = ({ stage }: { stage: Stage }) => <span class={`stg g-${stage}`}><i style={`--p:${STAGE[stage].step * 25}%`}></i>{STAGE[stage].label}</span>;
+
+export const TokensPage = ({ rows }: { rows: TokenRow[] }) => {
+  const result = (s: string) => rows.filter((r) => r.status === s).length, at = (s: Stage) => rows.filter((r) => r.stage === s).length;
+  const Tile = ({ f, n, label, c, icon }: { f: string; n: number; label: string; c: string; icon: string }) => (
+    <button type="button" class={`ftile ${c}`} data-filter={f} aria-label={`Show only: ${label}`}><span class="i" aria-hidden="true">{icon}</span><span><b>{n}</b>{label}</span></button>
+  );
+  return (
+    <Layout title="Tokens" active="/desk/tokens">
+      <p class="muted" style="margin:0 0 12px">Every token, once. Press a box to show only those; press it again to show all.</p>
+      <div class="ftiles" aria-label="Published result">
+        <Tile f="Halal" n={result("Halal")} label="Halal" c="Halal" icon="✓" /><Tile f="Doubtful" n={result("Doubtful")} label="Doubtful" c="Doubtful" icon="?" />
+        <Tile f="Haram" n={result("Haram")} label="Haram" c="Haram" icon="✕" /><Tile f="Check the company" n={result("Check the company")} label="Check the company" c="Check" icon="⌕" />
+      </div>
+      <div class="ftiles small" aria-label="Stage">
+        {(["you", "checker", "analyst"] as Stage[]).map((s) => <Tile f={s} n={at(s)} label={STAGE[s].label} c="" icon={s === "you" ? "!" : s === "checker" ? "✓" : "✎"} />)}
+      </div>
+      <section class="section s-lib">
+        <div class="body">
+          <div class="libbar">
+            <input id="lib-search" type="search" placeholder="Search by name or ticker, e.g. Bitcoin or BTC" aria-label="Search by name or ticker" autocomplete="off" />
+            <span id="lib-shown" class="muted"></span>
+          </div>
+          <table class="sortable" id="lib-table" data-page-size="50">
+            <thead><tr><th data-sortable>Token</th><th data-sortable>Users see</th><th data-sortable>Stage</th><th></th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr data-status={r.status ?? ""} data-stage={r.stage}>
+                  <td data-sort={r.name.toLowerCase()}><span class="tk"><Coin ticker={r.ticker} status={r.status} size={42} /><span><a href={`/desk/tokens/${r.id}`}>{r.name}</a><small>{r.ticker} · {r.id}</small></span></span></td>
+                  <td data-sort={r.status ? resultKey(r.status, r.code) : "9"}>{r.status ? <Status status={r.status} code={r.code} /> : <span class="muted">Not rated yet</span>}</td>
+                  <td data-sort={String(STAGE[r.stage].step)}><StageMark stage={r.stage} /></td>
+                  <td class="acts">{r.item ? <a class="act-go" href={`/desk/inbox?item=${encodeURIComponent(r.item)}`}>Decide</a> : <a class="act-open" href={`/desk/tokens/${r.id}`}>Open</a>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div id="lib-pager" class="pager"></div>
+        </div>
+      </section>
+    </Layout>
+  );
+};
+
+const STORY_ICON: Record<StoryLine["kind"], string> = { published: "✓", draft: "✎", checked: "✓", returned: "↩", question: "?", answer: "✓", withdrawn: "✕", details: "i" };
+const Story = ({ lines }: { lines: StoryLine[] }) => (
+  <ol class="story">{lines.map((l) => (
+    <li class={`k-${l.kind}`}>
+      <span class="i" aria-hidden="true">{STORY_ICON[l.kind]}</span>
+      <div><b>{l.title}</b>{l.status && <> <Status status={l.status} code={l.code} /></>}
+        {l.text && <p><RichText text={l.text.length > 320 ? `${l.text.slice(0, 317).trimEnd()}…` : l.text} /></p>}
+        {l.rulingId && (l.kind === "draft" || l.kind === "published") && <a class="src" href={`/desk/rulings/${l.rulingId}`}>Read it in full</a>}</div>
+      <time>{/[T ]\d\d:/.test(l.at ?? "") ? dubaiTime(l.at) : l.at}</time>
+    </li>
+  ))}</ol>
+);
+
+/** One token: what users see, what happened to it, and what can be changed. */
+export const TokenPage = ({ t, a, story, text, networks, copies }: { t: TokenRow; a: Row; story: StoryLine[]; text: Row | null; networks: Row[]; copies: Row[] }) => {
+  const SHOWN = 8, here = `/desk/tokens/${t.id}`;
+  return (
+    <Layout title="Token record" active="/desk/tokens">
+      <a class="back" href="/desk/tokens">← All tokens</a>
+      <div class="tk-head">
+        <Coin ticker={t.ticker} status={t.status} size={96} />
+        <div class="grow"><h2>{t.name}</h2><span class="muted">{t.ticker} · {t.id}</span><p style="margin:8px 0 0"><StageMark stage={t.stage} /></p></div>
+        <div>{t.status ? <Status status={t.status} code={t.code} big /> : <span class="muted big-note">Not rated yet</span>}</div>
+      </div>
+      {t.item && <p><a class="big-go as-link" href={`/desk/inbox?item=${encodeURIComponent(t.item)}`}>This token waits for you: decide it in the Inbox</a></p>}
+      <div class="tk-cols">
+        <section>
+          <h2>Its story so far</h2>
+          {story.length === 0 ? <p class="muted">Nothing yet. The AI Analyst has not reviewed it.</p> : <Story lines={story.slice(0, SHOWN)} />}
+          {story.length > SHOWN && <details class="ib-more"><summary>Show {story.length - SHOWN} older</summary><Story lines={story.slice(SHOWN)} /></details>}
+        </section>
+        <section>
+          <h2>What users see now</h2>
+          {t.status && text ? <PublicText status={t.status} t={text} title="Published" /> : <p class="muted">{t.status ? "This older ruling has no text for users yet." : "Nothing is published for this token."}</p>}
+          {t.rulingId && <p class="tk-btns"><a class="act-open" href={`/desk/rulings/${t.rulingId}`}>Evidence and full review</a>
+            {a.coingecko_id && <a class="act-open" href={`https://www.coingecko.com/en/coins/${a.coingecko_id}`} target="_blank" rel="noopener noreferrer">CoinGecko ↗</a>}</p>}
+          <details class="ib-more"><summary>Chains and addresses ({networks.length})</summary>
+            {networks.length === 0 ? <p class="muted">None recorded.</p> : <table class="kv"><tbody>{networks.map((n) => <tr><td>{n.network}</td><td><Address network={n.network} address={n.address} /></td></tr>)}</tbody></table>}
+          </details>
+          {copies.length > 0 && <details class="ib-more"><summary>Copies on other chains ({copies.length})</summary>
+            <table class="kv"><tbody>{copies.map((k) => <tr><td>{k.name} ({k.ticker})</td><td>{chainNames(k.chain_ids)}: {DECISION[k.decision] ?? "waiting"}</td></tr>)}</tbody></table>
+          </details>}
+          <details class="ib-more" id="details"><summary>Fix its name, ticker or CoinGecko id</summary>
+            <p class="muted">Changed at once. The review is not redone.</p>
+            <DetailsForm r={{ ...a, asset_id: t.id }} back={`${here}#details`} />
+          </details>
+          {t.rulingId && t.stage === "published" && (
+            <details class="ib-more"><summary>Change this ruling</summary>
+              <form method="post" action={`/desk/rulings/${t.rulingId}/reopen`}>
+                <input type="hidden" name="back" value={here} />
+                <label class="field">What is wrong, or what should be checked again? <textarea name="note" rows={3} required></textarea></label>
+                <p class="tk-btns"><button name="action" value="keep">Review it again, keep it public meanwhile</button>
+                  <button name="action" value="withdraw" class="ghost">Withdraw it now and review again</button></p>
+                <p class="muted">Withdrawing takes effect at once, and every client is told.</p>
+              </form>
+            </details>
+          )}
+        </section>
+      </div>
+    </Layout>
+  );
+};
+
+const RUNS: { id: string; time: string; name: string }[] = [
+  { id: "analyst", time: "02:00", name: "AI Analyst" }, { id: "draftcheck", time: "04:41", name: "Checker" }, { id: "job", time: "07:17", name: "Nightly job" },
+  { id: "backup", time: "07:17", name: "Backup" }, { id: "data", time: "08:02", name: "Data check" },
+];
+const LEVEL_WORD = { green: "On time", amber: "Needs a look", red: "Problem" } as const;
+const LEVEL_ICON = { green: "✓", amber: "!", red: "✕" } as const;
+
+export const SystemPage = ({ h, alertTest, progress, fastLane, asked, rules }: {
+  h: Health; alertTest: { kind: string; why: string } | null; progress: WaveProgress | null; fastLane: number; asked: Row[]; rules: number;
+}) => {
+  const by = new Map(h.checks.map((c) => [c.id, c]));
+  const usage = by.get("usage")?.reason ?? "";
+  // "(19%)" after each figure of the usage line, in its fixed order.
+  const pcts = [...usage.matchAll(/\((<?\d+)%\)/g)].map((m) => Number(m[1].replace("<", "")));
+  const bars = pcts.length >= 3 ? [["Reading", pcts[0], "of the daily limit"], ["Writing", pcts[1], "of the daily limit"], ["Storage", pcts[2], "of the space"]] as const : null;
+  return (
+    <Layout title="System" active="/desk/system">
+      <div class={`sys h-${h.level}`} id="health">
+        <span class="i" aria-hidden="true">{LEVEL_ICON[h.level]}</span>
+        <div class="grow"><h2>{h.level === "green" ? "Everything is working" : LEVEL_TEXT[h.level]}</h2><span>Checked {dubaiTime(h.checkedAt)} (Dubai). If something breaks, you get an email.</span></div>
+        <form method="post" action="/desk/health/check"><input type="hidden" name="back" value="/desk/system" /><button>Check now</button></form>
+        <form method="post" action="/desk/alert/test"><input type="hidden" name="back" value="/desk/system" /><button class="ghost">Send a test email</button></form>
+      </div>
+      {alertTest && <p class={alertTest.kind === "sent" ? "" : "flag"}>{alertTest.kind === "sent" ? "Test email sent. Check your inbox and spam folder."
+        : `Test email not sent: ${alertTest.kind === "skipped" ? "the Brevo key or sender address is not set in Cloudflare yet." : `Brevo refused it (${alertTest.why}).`}`}</p>}
+      {h.checks.some((c) => c.level !== "green") && <ul class="facts">{h.checks.filter((c) => c.level !== "green").map((c) => <li><span class="flag">{c.label}</span><div>{c.reason}</div></li>)}</ul>}
+
+      <h2>Every night</h2>
+      <ol class="runs">{RUNS.map((r) => { const c = by.get(r.id); const l = c?.level ?? "amber"; return (
+        <li class={`h-${l}`} title={c?.reason ?? "No result yet"}><b>{r.time}</b><span>{r.name}</span><em><span aria-hidden="true">{LEVEL_ICON[l]}</span> {c ? LEVEL_WORD[l] : "No result yet"}</em></li>
+      ); })}</ol>
+      <details class="ib-more"><summary>All checks in detail</summary><ul class="facts">{h.checks.map((c) => <li><span>{c.label}: {LEVEL_WORD[c.level]}</span><div>{c.reason}</div></li>)}</ul></details>
+
+      <div class="tk-cols">
+        <section><h2>Space used</h2>
+          {bars ? <ul class="bars">{bars.map(([n, p, l]) => <li><span><b>{n}</b><span class="muted">{p}% {l}</span></span><i style={`--p:${Math.max(1, Math.min(100, p))}%`}></i></li>)}</ul> : <p class="muted">{usage || "No figures yet."}</p>}
+        </section>
+        <section><h2>Manage</h2>
+          <p class="tk-btns"><a class="act-open" href="/desk/keys">API keys</a><a class="act-open" href="/desk/networks">Network names</a><a class="act-open" href="/desk/quality">Data check</a>
+            <a class="act-open" href="/desk/rules">Rule changes{rules > 0 ? ` (${rules} to approve)` : ""}</a></p>
+        </section>
+      </div>
+      <WavePanel progress={progress} fastLane={fastLane} asked={asked} back="/desk/system" />
     </Layout>
   );
 };

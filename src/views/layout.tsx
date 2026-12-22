@@ -106,6 +106,21 @@ th[data-sortable]{cursor:pointer;user-select:none}th[data-sortable]:hover{color:
 [data-theme=light] .big-go{background:var(--brand-ink);color:#fff}
 .big-ghost{display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;min-height:56px;border-radius:16px;border:2px solid var(--line-2);background:var(--card);color:var(--ink);font-weight:600;font-size:13pt;cursor:pointer;list-style:none}
 details>summary.big-ghost::-webkit-details-marker{display:none}.ib-more{margin:12px 0}.ib-more>summary{cursor:pointer;font-weight:600;padding:8px 0}
+nav details.old{position:relative}nav details.old summary{list-style:none;cursor:pointer;color:var(--soft);padding:8px 12px;font-size:11pt}nav details.old summary::-webkit-details-marker{display:none}nav details.old div{position:absolute;right:0;top:44px;z-index:5;display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:14px;background:var(--card);border:1px solid var(--line-2)}
+.ib-many{margin:12px 0 0;padding:12px;border-radius:14px;border:1px solid var(--line-2)}.ib-many summary{cursor:pointer;font-weight:600}.ib-many button{width:100%;margin-top:8px}
+.ftiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:0 0 12px}.ftile{display:flex;align-items:center;gap:12px;text-align:left;padding:14px 16px;border-radius:18px;border:2px solid transparent;background:var(--card-2);color:var(--ink);font-weight:600;cursor:pointer}
+.ftile.Check{color:var(--check);background:var(--card-2)}.ftile b{display:block;font-size:22pt;line-height:1.05}.ftile .i{font-size:20pt;width:30px;text-align:center}.ftile.on{border-color:var(--brand)}.ftiles.small .ftile{padding:8px 14px}.ftiles.small .ftile b{display:inline;font-size:14pt;margin-right:8px}
+#lib-table td{vertical-align:middle}.tk-cols h2,.sys~h2{margin:0 0 12px}
+.tk{display:flex;align-items:center;gap:12px}.tk a{font-weight:700;color:var(--ink);text-decoration:none}.tk a:hover{text-decoration:underline}.tk small{display:block;color:var(--soft)}
+.stg{display:inline-flex;align-items:center;gap:10px;white-space:nowrap}.stg i{width:64px;height:8px;border-radius:99px;background:linear-gradient(to right,var(--c,var(--brand)) var(--p),var(--line-2) var(--p))}.g-you{--c:var(--doubt);font-weight:700}.g-checker,.g-analyst{--c:var(--check)}
+.act-go,.act-open{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border-radius:12px;font-weight:700;text-decoration:none}.act-go{background:var(--brand);color:#04110c}.act-open{background:var(--card-2);border:1px solid var(--line-2);color:var(--ink)}[data-theme=light] .act-go{background:var(--brand-ink);color:#fff}
+.as-link{display:flex;align-items:center;justify-content:center;text-decoration:none;padding:0 16px;box-sizing:border-box}
+.tk-head{display:flex;flex-wrap:wrap;align-items:center;gap:16px 22px;margin:10px 0 22px}.tk-head h2{margin:0;font-size:28pt;line-height:1.05}.tk-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:28px;align-items:start;margin:0 0 22px}.tk-btns{display:flex;flex-wrap:wrap;gap:10px}
+.story{list-style:none;margin:0;padding:0}.story li{display:flex;gap:14px;padding:0 0 18px}.story li>div{flex:1;min-width:0}.story p{margin:4px 0 6px;color:var(--soft)}.story time{color:var(--soft);font-size:10.5pt;white-space:nowrap}
+.story .i{flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-weight:700;background:var(--card-2);border:2px solid var(--check);color:var(--check)}.k-published .i,.k-checked .i,.k-answer .i{border-color:var(--halal);color:var(--halal)}.k-returned .i,.k-question .i{border-color:var(--doubt);color:var(--doubt)}.k-withdrawn .i{border-color:var(--haram);color:var(--haram)}
+.sys{--hc:var(--halal);--hb:var(--halal-bg);display:flex;flex-wrap:wrap;align-items:center;gap:14px 20px;padding:20px 24px;border-radius:20px;background:var(--hb);margin:0 0 20px}.sys.h-amber,.runs .h-amber{--hc:var(--doubt);--hb:var(--doubt-bg)}.sys.h-red,.runs .h-red{--hc:var(--haram);--hb:var(--haram-bg)}.sys h2{margin:0;font-size:22pt}.sys form{margin:0}.sys .i{font-size:26pt;font-weight:700;color:var(--hc);width:56px;height:56px;border-radius:50%;border:3px solid var(--hc);display:grid;place-items:center}
+.runs{list-style:none;margin:0 0 8px;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.runs li{--hc:var(--halal);display:flex;flex-direction:column;align-items:center;gap:2px;padding:16px 10px;border-radius:18px;background:var(--card);border:1px solid var(--line)}.runs b{font-size:18pt}.runs em{font-style:normal;font-weight:600;color:var(--hc)}
+.bars{list-style:none;margin:0;padding:0}.bars li{margin:0 0 14px}.bars li>span{display:flex;justify-content:space-between;margin-bottom:6px}.bars i{display:block;height:12px;border-radius:99px;background:linear-gradient(to right,var(--brand) var(--p),var(--line) var(--p))}
 .ib-empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:60px 0}.ib-empty h2{margin:6px 0 0}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}
 .chip{font:inherit;font-size:11pt;cursor:pointer;padding:8px 14px;border-radius:10px;border:1.5px solid var(--line-2);background:var(--card);color:var(--ink);text-align:left}
@@ -267,6 +282,8 @@ function restoreSorts() {
 var POS_KEY = 'desk-pos:' + location.pathname;
 function savePos() { try { sessionStorage.setItem(POS_KEY, JSON.stringify({ y: window.scrollY, t: Date.now() })); } catch (err) {} }
 function restorePos() {
+  /* The Inbox opens every item at its top: the next token must never appear with its Publish button already in view. */
+  if (location.pathname === '/desk/inbox') { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; window.scrollTo(0, 0); return; }
   var saved = null;
   try { saved = JSON.parse(sessionStorage.getItem(POS_KEY) || 'null'); } catch (err) {}
   if (saved && 30 * 60 * 1000 > Date.now() - saved.t) {
@@ -287,7 +304,7 @@ function libRender(page) {
   var box = document.getElementById('lib-search'), q = box ? box.value.trim().toLowerCase() : '';
   var rows = Array.prototype.slice.call(table.tBodies[0].rows);
   var hits = rows.filter(function (tr) {
-    if (libFilter && tr.getAttribute('data-status') !== libFilter) return false;
+    if (libFilter && tr.getAttribute('data-status') !== libFilter && tr.getAttribute('data-stage') !== libFilter) return false;
     return !q || tr.cells[0].textContent.toLowerCase().indexOf(q) !== -1;
   });
   var pages = Math.max(1, Math.ceil(hits.length / size));
@@ -354,18 +371,25 @@ document.addEventListener('click', function (e) {
 restoreSorts();
 libRender(1);
 restorePos();
+/* A link such as /desk/tokens#checker opens the list already filtered; #details opens that fold. */
+(function () {
+  var h = location.hash.slice(1), f = null;
+  if (!h) return;
+  document.querySelectorAll('[data-filter]').forEach(function (b) { if (b.getAttribute('data-filter') === h) f = b; });
+  if (f) f.click();
+  var d = document.getElementById(h);
+  if (d && d.tagName === 'DETAILS') { d.open = true; d.scrollIntoView(); }
+})();
 `;
 
 const MENU: [string, string][] = [
   ["/desk/inbox", "Inbox"],
-  ["/desk/queue", "To do"],
-  ["/desk/questions", "Questions"],
-  ["/desk/copies", "Copies"],
-  ["/desk/library", "Approved"],
-  ["/desk/rules", "Rule changes"],
+  ["/desk/tokens", "Tokens"],
   ["/desk/rulebook", "Rulebook"],
-  ["/desk/keys", "API keys"],
+  ["/desk/system", "System"],
 ];
+/** The pages the Inbox replaces, kept until the Scholar has worked with it on real items. */
+const OLD_PAGES: [string, string][] = [["/desk/queue", "To do"], ["/desk/questions", "Questions"], ["/desk/copies", "Copies"]];
 
 export function Layout({ title, active, children }: { title: string; active?: string; children: Child }) {
   return (
@@ -390,6 +414,7 @@ export function Layout({ title, active, children }: { title: string; active?: st
             <nav>
               {MENU.map(([href, label]) => <a href={href} class={href === active ? "on" : ""}>{label}</a>)}
               <button id="theme-toggle" type="button" title="Switch between night and day colours">Day / Night</button>
+              <details class="old"><summary>Old pages</summary><div>{OLD_PAGES.map(([href, label]) => <a href={href} class={href === active ? "on" : ""}>{label}</a>)}</div></details>
             </nav>
           </div>
         </header>

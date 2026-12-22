@@ -20,7 +20,7 @@ describe("which email the daily self-check sends", () => {
     expect(m.text).toContain("Red: AI Analyst. Has not checked in for 3 days.");
     expect(m.text).toContain("Amber: Nightly backup. Backup is smaller than usual.");
     expect(m.text).not.toContain("Market ranking");
-    expect(m.text).toContain("https://sccf-engine.doctorfarrukhhabib.workers.dev/desk/queue");
+    expect(m.text).toContain("https://sccf-engine.doctorfarrukhhabib.workers.dev/desk/system");
   });
   it("back to normal after a red day; nothing on an ordinary or amber day", () => {
     expect(alertMessage(RED, h("green"))!.subject).toBe("Najm Screener: engine status back to normal");

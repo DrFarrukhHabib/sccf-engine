@@ -245,9 +245,11 @@ describe("desk pages", () => {
     expect(off.headers.get("Location")).toBe("/desk/questions");
   });
 
-  it("every page has the menu, including Approved", async () => {
-    for (const p of ["/desk/queue", "/desk/questions", "/desk/library", "/desk/rules", "/desk/keys"]) {
-      expect(await (await desk(p)).text()).toContain('href="/desk/library"');
+  it("every page has the four main tabs, with the older pages kept apart", async () => {
+    for (const p of ["/desk/inbox", "/desk/tokens", "/desk/system", "/desk/queue", "/desk/questions", "/desk/rules", "/desk/keys"]) {
+      const html = await (await desk(p)).text();
+      for (const tab of ["inbox", "tokens", "rulebook", "system"]) expect(html).toContain(`href="/desk/${tab}"`);
+      expect(html.slice(html.indexOf("Old pages"))).toContain('href="/desk/queue"');
     }
   });
 
@@ -340,8 +342,9 @@ describe("desk pages", () => {
     expect(html).toContain("Requests today");
   });
 
-  it("lists questions, rule proposals and the library", async () => {
-    for (const p of ["/desk/questions", "/desk/rules", "/desk/library"]) expect((await desk(p)).status).toBe(200);
+  it("lists questions, rule proposals and the tokens; the old Approved address leads to Tokens", async () => {
+    for (const p of ["/desk/questions", "/desk/rules", "/desk/tokens"]) expect((await desk(p)).status).toBe(200);
+    expect((await desk("/desk/library")).headers.get("Location")).toBe("/desk/tokens");
   });
 });
 
@@ -358,7 +361,7 @@ describe("weekly report on the desk", () => {
 
 describe("Najm Screener names on the desk", () => {
   it("the desk is the Scholar's Desk of Najm Screener, with plain-English page names", async () => {
-    const html = await (await desk("/desk/queue")).text();
+    const html = await (await desk("/desk/system")).text();
     expect(html).toContain("Scholar&#39;s Desk");
     expect(html).toContain("Najm Screener");
     expect(html).toContain("API keys");
@@ -435,9 +438,10 @@ describe("reopening a published ruling", () => {
     await db.prepare("INSERT INTO signatures (ruling_id, role, by_whom, at) VALUES (?, 'approved', 'Shariah Scholar', '2026-11-27T05:00:00Z')").bind(ruling).run();
   };
 
-  it("the Approved list links each token to its ruling page", async () => {
+  it("the Tokens list links each token to its record, and the record to its ruling", async () => {
     await publish("SCCF-0977", "P-1");
-    expect(await (await desk("/desk/library")).text()).toContain('href="/desk/rulings/P-1"');
+    expect(await (await desk("/desk/tokens")).text()).toContain('href="/desk/tokens/SCCF-0977"');
+    expect(await (await desk("/desk/tokens/SCCF-0977")).text()).toContain('href="/desk/rulings/P-1"');
   });
 
   it("a published ruling page offers to reopen it, with a note", async () => {
@@ -491,10 +495,10 @@ describe("sorting the desk tables", () => {
     expect(html).toContain("function sortTable");
   });
 
-  it("the Approved table can be sorted by token, class, result and date", async () => {
-    const html = await (await desk("/desk/library")).text();
+  it("the Tokens table can be sorted by token, result and stage", async () => {
+    const html = await (await desk("/desk/tokens")).text();
     expect(html).toContain('class="sortable"');
-    for (const col of ["Token", "Class", "Result", "Approved"]) expect(html).toMatch(new RegExp(`<th[^>]*data-sortable[^>]*>${col}</th>`));
+    for (const col of ["Token", "Users see", "Stage"]) expect(html).toMatch(new RegExp(`<th[^>]*data-sortable[^>]*>${col}</th>`));
     expect(html).toMatch(/data-sort="\d-[HDRS]\d"/);
   });
 });
@@ -590,13 +594,13 @@ describe("the Rulebook and code tooltips", () => {
   });
 
   it("every code badge explains itself on hover and links to its card in the Rulebook", async () => {
-    const html = await (await desk("/desk/library")).text();
+    const html = await (await desk("/desk/tokens")).text();
     expect(html).toMatch(/<a class="code" href="\/desk\/rulebook#code-H[12]" data-tip="H[12]: Compliant/);
   });
 
-  it("the Approved page has a chart of Halal, Doubtful, Haram and Check the company with counts and filters", async () => {
-    const html = await (await desk("/desk/library")).text();
-    expect(html).toContain('class="donut"');
+  it("the Tokens page counts Halal, Doubtful, Haram, Check the company and each stage, and every count is a filter", async () => {
+    const html = await (await desk("/desk/tokens")).text();
+    for (const f of ["Haram", "Check the company", "you", "checker", "analyst"]) expect(html).toContain(`data-filter="${f}"`);
     expect(html).toMatch(/data-filter="Halal"/);
     expect(html).toMatch(/data-filter="Doubtful"/);
     expect(html).toMatch(/<tr data-status="(Halal|Doubtful|Haram)"/);
@@ -654,12 +658,12 @@ describe("the desk keeps your place", () => {
   });
 });
 
-describe("the Approved page has search and pages", () => {
-  it("shows a search box for name or ticker and a pager of 100 tokens per page", async () => {
-    const html = await (await desk("/desk/library")).text();
+describe("the Tokens page has search and pages", () => {
+  it("shows a search box for name or ticker and a pager of 50 tokens per page", async () => {
+    const html = await (await desk("/desk/tokens")).text();
     expect(html).toContain('id="lib-search"');
     expect(html).toMatch(/placeholder="Search by name or ticker/);
-    expect(html).toContain('data-page-size="100"');
+    expect(html).toContain('data-page-size="50"');
     expect(html).toContain('id="lib-pager"');
   });
 });
@@ -800,7 +804,7 @@ describe("Network names report", () => {
     expect(other).toContain("Arbitrum Nova");
     expect(other).toContain("Solana");
     expect(mapped).not.toContain("Arbitrum Nova");
-    expect(await (await desk("/desk/library")).text()).toContain('href="/desk/networks"');
+    expect(await (await desk("/desk/system")).text()).toContain('href="/desk/networks"');
   });
 });
 
@@ -954,7 +958,7 @@ describe("a question with finished answers on the desk", () => {
 });
 
 describe("withdrawn and reopened tokens on the desk", () => {
-  it("Approved shows only what clients are served; a reopened token is marked there and listed on To do", async () => {
+  it("Tokens shows only what clients are served as the result; a reopened token is with the AI Analyst and listed on To do", async () => {
     for (const id of ["SCCF-0981", "SCCF-0982", "SCCF-0983"]) {
       await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES (?, ?, ?, 'NATIVE')").bind(id, `Coin ${id}`, id.slice(-4)).run();
       await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES (?, ?, '1.0', 'Halal', 'H1', '2026-12-01')").bind(`W-${id}`, id).run();
@@ -965,9 +969,9 @@ describe("withdrawn and reopened tokens on the desk", () => {
     await db.prepare("INSERT INTO signatures (ruling_id, role, by_whom, at) SELECT 'W-twin', 'approved', by_whom, at FROM signatures WHERE ruling_id = 'W-SCCF-0983'").run();
     await desk("/desk/rulings/W-SCCF-0981/reopen", form({ note: "Contract replaced", action: "withdraw" }));
     await desk("/desk/rulings/W-SCCF-0982/reopen", form({ note: "Check the website again", action: "keep" }));
-    const lib = await (await desk("/desk/library")).text();
-    expect(lib).not.toContain("Coin SCCF-0981");
-    expect(lib).toMatch(/Coin SCCF-0982[\s\S]{0,900}being redrafted/);
+    const lib = await (await desk("/desk/tokens")).text();
+    expect(lib).toMatch(/<tr data-status="" data-stage="analyst">(?:(?!<tr)[\s\S])*Coin SCCF-0981/);
+    expect(lib).toMatch(/<tr data-status="Halal" data-stage="analyst">(?:(?!<tr)[\s\S])*Coin SCCF-0982/);
     expect(lib.split("Coin SCCF-0983").length).toBe(2);
     const todo = await (await desk("/desk/queue")).text();
     const sec = todo.slice(todo.indexOf("Returned or reopened, waiting for a new draft"));
@@ -989,5 +993,77 @@ describe("one question per token", () => {
     await desk("/desk/questions/Q-new/answer", form({ answer: "Use UTIL" }));
     const { results } = await db.prepare("SELECT id, answer, applied FROM questions WHERE asset_id = 'SCCF-0971' ORDER BY id").all();
     expect(results).toEqual([{ id: "Q-new", answer: "Use UTIL", applied: 0 }, { id: "Q-old", answer: "Use UTIL", applied: 1 }]);
+  });
+});
+
+describe("Tokens, the token's record and System", () => {
+  const add = async (id: string, name: string) => {
+    await db.prepare("INSERT INTO assets (id, name, ticker, class, coingecko_id) VALUES (?, ?, ?, 'UTIL', ?)").bind(id, name, name.slice(0, 3).toUpperCase(), name.toLowerCase()).run();
+  };
+  const draft = async (id: string, asset: string, at: string) =>
+    db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, created_at) VALUES (?, ?, '1.0', 'Halal', 'H1', 'High', 'First', ?)").bind(id, asset, at).run();
+  const stageOf = async (id: string) => {
+    const row = (await (await desk("/desk/tokens")).text()).split("<tr ").find((r) => r.includes(`/desk/tokens/${id}"`))!;
+    return { stage: /data-stage="(\w+)"/.exec(row)![1], status: /data-status="([^"]*)"/.exec(row)![1], row };
+  };
+
+  it("moves one token through its stages: AI Analyst, Checker, you, published, and back after a reopening", async () => {
+    await add("SCCF-STG", "Stagecoin");
+    expect((await stageOf("SCCF-STG")).stage).toBe("analyst");
+    await draft("CKD-STG", "SCCF-STG", "2026-12-20T22:00:00Z");
+    expect((await stageOf("SCCF-STG")).stage).toBe("checker");
+    await db.prepare("INSERT INTO draft_checks (ruling_id, asset_id, verdict, summary, problems, opened, at) VALUES ('CKD-STG', 'SCCF-STG', 'passed', 'Sources support it.', '[]', '[]', '2026-12-21T00:41:00Z')").run();
+    const mine = await stageOf("SCCF-STG");
+    expect(mine.stage).toBe("you");
+    expect(mine.row).toContain("/desk/inbox?item=d%3ACKD-STG");
+    expect((await (await desk("/desk/inbox?item=d%3ACKD-STG")).text())).toContain("Stagecoin");
+    await approve(db, "CKD-STG", "Shariah Scholar");
+    expect(await stageOf("SCCF-STG")).toMatchObject({ stage: "published", status: "Halal" });
+    const back = await desk("/desk/rulings/CKD-STG/reopen", form({ note: "Look at the fees again", action: "keep", back: "/desk/tokens/SCCF-STG" }));
+    expect(back.headers.get("Location")).toBe("/desk/tokens/SCCF-STG");
+    expect(await stageOf("SCCF-STG")).toMatchObject({ stage: "analyst", status: "Halal" });
+    const page = await (await desk("/desk/tokens/SCCF-STG")).text();
+    const order = ["Reopened by you", "Published", "Passed by the Checker", "New draft by the AI Analyst"].map((t) => page.indexOf(`<b>${t}</b>`));
+    expect(order.every((n) => n > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(page).toContain("Look at the fees again");
+  });
+
+  it("a question waits for the Scholar and says so on the list", async () => {
+    await add("SCCF-ASK", "Askcoin");
+    await db.prepare("INSERT INTO questions (id, asset_id, question, created_at) VALUES ('ASK-q', 'SCCF-ASK', 'Is it a share?', '2026-12-21T22:00:00Z')").run();
+    const r = await stageOf("SCCF-ASK");
+    expect(r.stage).toBe("you");
+    expect(r.row).toContain("/desk/inbox?item=q%3AASK-q");
+  });
+
+  it("the CoinGecko id is corrected on the token's record, with no new review", async () => {
+    const res = await desk("/desk/assets/SCCF-ASK/details", form({ name: "Askcoin", ticker: "ASK", coingeckoId: "ask-coin", cmcId: "", note: "Wrong page", back: "/desk/tokens/SCCF-ASK#details" }));
+    expect(res.headers.get("Location")).toBe("/desk/tokens/SCCF-ASK#details");
+    const page = await (await desk("/desk/tokens/SCCF-ASK")).text();
+    expect(page).toContain("ask-coin");
+    expect(page).toContain("Wrong page");
+  });
+
+  it("an unknown token is not found", async () => expect((await desk("/desk/tokens/SCCF-NONE")).status).toBe(404));
+
+  it("a rule change waits in the Inbox and is decided there", async () => {
+    await db.prepare("INSERT INTO rule_proposals (id, title, proposed, reason) VALUES ('rp-inbox', 'Clearer wording', 'The new line', 'It was unclear')").run();
+    const html = await (await desk("/desk/inbox?item=r%3Arp-inbox")).text();
+    expect(html).toContain("The new line");
+    const res = await desk("/desk/rules/rp-inbox/decide", form({ decision: "approved", back: "/desk/inbox" }));
+    expect(res.headers.get("Location")).toBe("/desk/inbox");
+    expect(await (await desk("/desk/inbox")).text()).not.toContain("Clearer wording");
+  });
+
+  it("the Inbox always opens an item at its top", async () => {
+    expect(await (await desk("/desk/inbox")).text()).toContain("location.pathname === '/desk/inbox'");
+  });
+
+  it("System shows the health, the night's runs, and Check now returns there", async () => {
+    const res = await desk("/desk/health/check", form({ back: "/desk/system" }));
+    expect(res.headers.get("Location")).toBe("/desk/system");
+    const html = await (await desk("/desk/system")).text();
+    for (const t of ["AI Analyst", "Checker", "Nightly job", "Backup", "Check now", "Send a test email", "API keys"]) expect(html).toContain(t);
   });
 });

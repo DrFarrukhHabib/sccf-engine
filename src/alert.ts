@@ -10,7 +10,7 @@ export interface AlertEnv { BREVO_API_KEY?: string; ALERT_FROM?: string; ALERT_T
 export interface AlertMessage { subject: string; text: string }
 
 export const ALERT_TO_DEFAULT = "farrukh@azkaadvisors.com";
-const DESK = "https://sccf-engine.doctorfarrukhhabib.workers.dev/desk/queue";
+const DESK = "https://sccf-engine.doctorfarrukhhabib.workers.dev/desk/system";
 const BREVO_URL = "https://api.brevo.com/v3/smtp/email";
 
 /** Red: one email naming the red and amber checks. Back from red: one all-clear. Otherwise nothing. */

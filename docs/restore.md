@@ -78,7 +78,7 @@ until 7 new nights have built up, about a week.
 **Passed** means: every table in the database is in the backup; every table has the same number of rows (apart from
 the older rankings left out by design); every row is identical, value by value; and three sample rulings (the oldest, a middle one and the newest) came back with all their
 signatures and events. The summary also gives the number of tokens with an approved ruling, to compare with the
-Approved tab on the desk on the backup's date. It can be slightly lower on the desk, because withdrawn or returned rulings
+Tokens tab on the desk on the backup's date. It can be slightly lower on the desk, because withdrawn or returned rulings
 are not shown there as approved.
 
 **Failed** (GitHub also emails you): the summary says why. The usual causes:
@@ -130,7 +130,7 @@ This changes the live database. It needs a computer with Node.js (https://nodejs
    ```
    Answer `y`. Copy its whole output into the same note. It includes a bookmark for the state just before the
    restore, which lets the restore itself be undone if you chose the wrong moment.
-5. Open the desk, press **Check now** in the status box, and look at the Approved tab and a few rulings.
+5. Open the desk, press **Check now** in the status box, and look at the Tokens tab and a few rulings.
 6. Restart the AI Analyst task.
 
 ### B. Restore from a nightly backup
@@ -146,7 +146,7 @@ This does not change the damaged database. It builds a checked copy beside it an
    (it is only the label the engine's commands use). **Commit changes…** → choose **Create a new branch … and start a
    pull request** → **Propose changes** → **Create pull request** → **Merge**. The merge deploys automatically.
    The engine now reads and writes the restored copy, and its migrations and catalog step runs against it as usual.
-4. **Check.** Open the desk → **Check now**; look at the Approved tab and a few rulings; open
+4. **Check.** Open the desk → **Check now**; look at the Tokens tab and a few rulings; open
    `/health/status`.
 5. **Redo what was lost.** Anything after the backup's time (03:17 UTC that night) is not in the copy: approvals,
    returns and drafts from that day. Restart the AI Analyst task; it drafts again whatever is missing. Re-approve

@@ -4,21 +4,20 @@ import { Hono } from "hono";
 import { certsProvider, verifyAccess, type AccessConfig, type KeyProvider } from "../auth/access";
 import { hashKey, newKey } from "../auth/keys";
 import type { Answer } from "../db/types";
-import { approve, approveMany, isPublic, Refused, reopen, returnWithNote, withdraw } from "../review/approve";
+import { approve, approveMany, isPublic, Refused, reopen, returnWithNote, WAITING_DRAFT, withdraw } from "../review/approve";
 import { compare } from "../review/compare";
 import { chooseAnswer, FINISHED_OPEN } from "../review/answers";
 import type { Bindings } from "../index";
 import { fastLane, freezeWave, waveProgress } from "../waves";
 import { weeklyReport } from "../report";
-import { type InboxDraft, type InboxItem, InboxPage, CardPage, CopiesPage, KeysPage, LibraryPage, NetworksPage, QualityPage, QuestionsPage, QueuePage, RulebookPage, RulesPage, RulingPage } from "../views/pages";
+import { type InboxDraft, type InboxItem, InboxPage, SystemPage, TokenPage, TokensPage, CardPage, CopiesPage, KeysPage, NetworksPage, QualityPage, QuestionsPage, QueuePage, RulebookPage, RulesPage, RulingPage } from "../views/pages";
 import { loadCatalog } from "../catalog/load";
 import { decideQuality, qualityView, runQuality } from "../quality";
 import { chainIdFor } from "../chains";
 import { approveSuggested, decidedChecks, decideCopy, waitingChecks, type Decision } from "../copies";
 import { decideLink, pendingLinks } from "../wraplinks";
 import { correctDetails, detailHistory } from "../details";
-import { REDRAFTS_SQL } from "./analyst";
-import { uncheckedCount } from "../review/checker";
+import { tokenList, tokenStory } from "../tokens";
 import { dubaiTime, nextAnalystRun } from "../schedule";
 
 export interface DeskOptions {
@@ -30,9 +29,7 @@ const envConfig = (env: Bindings): AccessConfig => ({
   teamDomain: env.ACCESS_TEAM_DOMAIN ?? "", aud: env.ACCESS_AUD ?? "", email: env.DESK_EMAIL ?? "",
 });
 
-const OPEN = `NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = r.id AND s.role IN ('approved','standing'))
-  AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')
-  AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = r.id)`;
+const OPEN = WAITING_DRAFT;
 const UNANSWERED = `(SELECT COUNT(*) FROM questions q WHERE q.answer IS NULL AND (q.asset_id = r.asset_id OR q.ruling_id = r.id))`;
 /** The newest answer the AI Analyst has not acted on yet, given after this draft was written (the draft is then out of date). */
 const PENDING_WHERE = `q.answer IS NOT NULL AND q.applied = 0
@@ -58,7 +55,7 @@ const CHECK_COLS = `(SELECT d.verdict FROM draft_checks d WHERE d.ruling_id = r.
   (SELECT d.summary FROM draft_checks d WHERE d.ruling_id = r.id) AS check_summary, (SELECT d.problems FROM draft_checks d WHERE d.ruling_id = r.id) AS check_problems,
   (SELECT d.at FROM draft_checks d WHERE d.ruling_id = r.id) AS check_at`;
 /** An open question shows the Checker's concern about the token's current draft, so he sees it before he answers. */
-const OPEN_QUESTIONS = `SELECT q.id, q.asset_id, a.name AS asset_name, a.coingecko_id, q.question, q.context, q.options_json AS options, q.created_at,
+const OPEN_QUESTIONS = `SELECT q.id, q.asset_id, a.name AS asset_name, a.ticker AS asset_ticker, a.coingecko_id, q.question, q.context, q.options_json AS options, q.created_at,
     (SELECT d.options FROM question_drafts d WHERE d.question_id = q.id) AS finished,
     (SELECT k.verdict FROM question_checks k WHERE k.question_id = q.id) AS own_verdict, (SELECT k.summary FROM question_checks k WHERE k.question_id = q.id) AS own_summary,
     (SELECT k.problems FROM question_checks k WHERE k.question_id = q.id) AS own_problems,
@@ -91,21 +88,21 @@ export function createDesk(opts: DeskOptions = {}) {
        FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${OPEN} AND NOT ${FINISHED_OPEN("r.asset_id")} ORDER BY r.send_to_scholar DESC, r.created_at`,
     ).all<Record<string, any>>()).results.filter((r) => !r.pending_at && r.check_verdict && !r.open_questions);
     const questions = (await db.prepare(`${OPEN_QUESTIONS} ORDER BY q.created_at`).all<Record<string, any>>()).results.filter((q) => !(q.finished && !q.own_verdict));
-    const copies = (await waitingChecks(db)).filter((k) => k.check_verdict);
+    const allCopies = await waitingChecks(db), copies = allCopies.filter((k) => k.check_verdict);
+    const rules = (await db.prepare("SELECT * FROM rule_proposals WHERE decision IS NULL ORDER BY id").all<Record<string, any>>()).results;
     const links = await pendingLinks(db);
     const quality = await qualityView(db);
     const base = (r: Record<string, any>) => r.pub_status ?? r.old_status;
     const items: InboxItem[] = [
-      ...questions.map((q) => ({ key: `q:${q.id}`, kind: "question" as const, name: q.asset_name ?? "General question", ticker: q.asset_name ? String(q.asset_name) : "?", row: q })),
+      ...questions.map((q) => ({ key: `q:${q.id}`, kind: "question" as const, name: q.asset_name ?? "General question", ticker: q.asset_ticker ?? "?", row: q })),
       ...[...drafts.filter((r) => base(r) !== r.status), ...drafts.filter((r) => base(r) === r.status)]
         .map((r) => ({ key: `d:${r.id}`, kind: "draft" as const, name: r.name, ticker: r.ticker, row: r })),
       ...copies.map((k) => ({ key: `c:${k.id}`, kind: "copy" as const, name: k.name, ticker: k.ticker, row: k })),
       ...links.map((l) => ({ key: `l:${l.id}`, kind: "link" as const, name: l.copy_name, ticker: l.copy_ticker, row: l })),
       ...quality.rows.map((p) => ({ key: `p:${p.id}`, kind: "point" as const, name: p.tokens.map((t: any) => t.name).join(" and "), ticker: p.tokens[0]?.ticker ?? "?", row: p })),
       ...quality.left.map((t) => ({ key: `s:${t.rulingId}`, kind: "spot" as const, name: t.name, ticker: t.ticker, row: t as Record<string, any> })),
+      ...rules.map((r) => ({ key: `r:${r.id}`, kind: "rule" as const, name: r.title, ticker: "§", row: r })),
     ];
-    // Questions carry the token's ticker only through its name; use the asset's ticker where the draft list knows it.
-    for (const it of items) if (it.kind === "question") it.ticker = String(it.row.asset_id ? (await db.prepare("SELECT ticker FROM assets WHERE id = ?").bind(it.row.asset_id).first<{ ticker: string }>())?.ticker ?? "?" : "?");
     const selected = items.find((i) => i.key === c.req.query("item")) ?? items[0] ?? null;
     let draft: InboxDraft | null = null;
     if (selected?.kind === "draft") {
@@ -115,8 +112,10 @@ export function createDesk(opts: DeskOptions = {}) {
       const publicText = await db.prepare("SELECT what, why, how, know, usage_line FROM public_fields WHERE ruling_id = ?").bind(r.id).first<Record<string, any>>();
       draft = { r, checks: await checksOf(db, r.id), decidingText: deciding?.question ?? null, publicText, networks: [] };
     }
-    const onTheWay = { checker: (await uncheckedCount(db)).n, analyst: (await db.prepare(REDRAFTS_SQL).all()).results.length, nextRun: `${dubaiTime(nextAnalystRun())} (Dubai)` };
-    return c.html(<InboxPage items={items} selected={selected} draft={draft} onTheWay={onTheWay} health={asShown(await latestHealth(db))} />);
+    const tokens = await tokenList(db);
+    const matching = (await db.prepare(`SELECT a.name FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${MATCHING} ORDER BY a.name`).all<{ name: string }>()).results;
+    const onTheWay = { checker: tokens.filter((t) => t.stage === "checker").length, copies: allCopies.length - copies.length, analyst: tokens.filter((t) => t.stage === "analyst").length, nextRun: `${dubaiTime(nextAnalystRun())} (Dubai)` };
+    return c.html(<InboxPage items={items} selected={selected} draft={draft} matching={matching} onTheWay={onTheWay} health={asShown(await latestHealth(db))} />);
   });
 
   desk.get("/queue", async (c) => {
@@ -154,7 +153,7 @@ export function createDesk(opts: DeskOptions = {}) {
   // Reruns the daily self-check now and saves it; never sends an alert.
   desk.post("/health/check", async (c) => {
     await saveHealth(c.env.DB, await runHealth(c.env));
-    return c.redirect("/desk/queue", 303);
+    return c.redirect((await c.req.parseBody()).back === "/desk/system" ? "/desk/system" : "/desk/queue", 303);
   });
 
   // Sends one test email through Brevo so the Scholar can confirm the alert works.
@@ -163,14 +162,14 @@ export function createDesk(opts: DeskOptions = {}) {
       text: "This is a test of the engine's alert email. If you can read this, alerts will reach you." });
     const [kind, ...rest] = result.split(":");
     const q = new URLSearchParams({ alert: kind, ...(rest.length ? { why: rest.join(":").trim().slice(0, 160) } : {}) });
-    return c.redirect(`/desk/queue?${q}#health`, 303);
+    return c.redirect(`${(await c.req.parseBody()).back === "/desk/system" ? "/desk/system" : "/desk/queue"}?${q}#health`, 303);
   });
 
   desk.post("/approve-matching", async (c) => {
     const db = c.env.DB;
     const { results } = await db.prepare(`SELECT r.id FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${MATCHING}`).all<{ id: string }>();
     await approveMany(db, results.map((r) => r.id), c.get("scholar"));
-    return c.redirect("/desk/queue#matching", 303);
+    return c.redirect((await c.req.parseBody()).back === "/desk/inbox" ? "/desk/inbox" : "/desk/queue#matching", 303);
   });
 
   const load = async (db: D1Database, id: string) =>
@@ -277,7 +276,7 @@ export function createDesk(opts: DeskOptions = {}) {
       if (e instanceof Refused) return c.text(e.message, 422);
       throw e;
     }
-    const back = /^[\w-]+$/.test(f.rulingId ?? "") ? `/desk/rulings/${f.rulingId}#details` : "/desk/library";
+    const back = /^[\w-]+$/.test(f.rulingId ?? "") ? `/desk/rulings/${f.rulingId}#details` : `/desk/tokens/${c.req.param("id")}#details`;
     return c.redirect(back, 303);
   });
 
@@ -333,18 +332,29 @@ export function createDesk(opts: DeskOptions = {}) {
   });
   desk.post("/quality/decide", act((db, _id, f, by) => decideQuality(db, f, by), "/desk/quality"));
 
-  desk.get("/library", async (c) => {
-    const { results } = await c.env.DB.prepare(
-      // What clients are served: each token's newest approved ruling that was not withdrawn, once per token.
-      `SELECT * FROM (
-         SELECT a.id, a.name, a.ticker, a.class, r.id AS ruling_id, r.status, r.code, s.at AS approved, s.role AS approved_how,
-           EXISTS (SELECT 1 FROM questions q WHERE q.ruling_id = r.id AND q.question LIKE 'Reopened by the Scholar%') AS reopened,
-           ROW_NUMBER() OVER (PARTITION BY a.id ORDER BY s.at DESC, r.rowid DESC) AS rn
-         FROM assets a JOIN rulings r ON r.asset_id = a.id JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved','standing')
-         WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return'))
-       WHERE rn = 1 ORDER BY id`,
-    ).all();
-    return c.html(<LibraryPage rows={results} />);
+  // Every token once, with its result and stage. It replaced the Approved tab, whose address still works.
+  desk.get("/library", (c) => c.redirect("/desk/tokens"));
+  desk.get("/tokens", async (c) => c.html(<TokensPage rows={await tokenList(c.env.DB)} />));
+
+  desk.get("/tokens/:id", async (c) => {
+    const db = c.env.DB, id = c.req.param("id");
+    const t = (await tokenList(db, id))[0];
+    if (!t) return c.notFound();
+    const a = (await db.prepare("SELECT name, ticker, coingecko_id, cmc_id FROM assets WHERE id = ?").bind(id).first<Record<string, any>>())!;
+    const text = t.rulingId ? await db.prepare("SELECT what, why, how, know, usage_line FROM public_fields WHERE ruling_id = ?").bind(t.rulingId).first<Record<string, any>>() : null;
+    const networks = t.rulingId ? (await db.prepare("SELECT network, address FROM network_addresses WHERE ruling_id = ? ORDER BY network, address").bind(t.rulingId).all<Record<string, any>>()).results : [];
+    const copies = (await db.prepare(`SELECT c.name, c.ticker, k.chain_ids, (SELECT d.decision FROM copy_decisions d WHERE d.check_id = k.id) AS decision
+      FROM copies c JOIN copy_checks k ON k.copy_id = c.id WHERE c.original_asset_id = ? AND NOT EXISTS (SELECT 1 FROM copy_checks n WHERE n.copy_id = c.id AND n.rowid > k.rowid) ORDER BY c.name`).bind(id).all<Record<string, any>>()).results;
+    return c.html(<TokenPage t={t} a={a} story={await tokenStory(db, id)} text={text} networks={networks} copies={copies} />);
+  });
+
+  // The engine's own state, and everything to manage.
+  desk.get("/system", async (c) => {
+    const db = c.env.DB;
+    const asked = (await db.prepare("SELECT id, text, at FROM requests WHERE type = 'scholar-token' AND status = 'open' ORDER BY at").all<Record<string, any>>()).results;
+    const rules = (await db.prepare("SELECT COUNT(*) AS n FROM rule_proposals WHERE decision IS NULL").first<{ n: number }>())!.n;
+    return c.html(<SystemPage h={asShown(await latestHealth(db))} progress={await waveProgress(db)} fastLane={(await fastLane(db, 50)).length} asked={asked} rules={rules}
+      alertTest={c.req.query("alert") ? { kind: c.req.query("alert")!, why: c.req.query("why") ?? "" } : null} />);
   });
 
   // Every network name the AI Analyst has given, with the swap chain it maps to (token identity, PR 1).
