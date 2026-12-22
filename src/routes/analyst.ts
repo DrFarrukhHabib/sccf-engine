@@ -12,7 +12,9 @@ import { linkQueue, proposeLink } from "../wraplinks";
 import { namesToken, wrongToken } from "../identity";
 import { Conflict, copyQueue, recordSurvey, submitCopyCheck, validateCopy, type CopySubmission } from "../copies";
 
-const BATCH = 15;
+// New tokens per run: 10 since 22 December 2026 (Scholar's decision), so the Checker can keep up. Re-reviews stay at 15.
+const BATCH = 10;
+const RE_REVIEWS = 15;
 /** Older approved rulings re-reviewed per run to complete the standard record. */
 const BACKFILL = 10;
 /** Analysts may log these; approvals and returns come only from the review desk. */
@@ -120,7 +122,7 @@ analyst.get("/queue", async (c) => {
            AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = d.id))
        ORDER BY a.next_review, a.id LIMIT ?`,
     )
-    .bind(BATCH).all();
+    .bind(RE_REVIEWS).all();
   const unlisted = await db
     .prepare(
       `WITH ${RANKS}
