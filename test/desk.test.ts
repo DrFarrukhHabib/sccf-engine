@@ -899,6 +899,33 @@ describe("the Checker on the desk", () => {
   });
 });
 
+describe("the Inbox", () => {
+  it("shows one decision at a time, only what the Checker has seen, and returns to the Inbox after each decision", async () => {
+    await db.batch([
+      db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('IB-1', 'Inbox Coin', 'IBX', 'UTIL'), ('IB-2', 'Hidden Coin', 'HID', 'UTIL')"),
+      db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES ('IB-d1', 'IB-1', '1.0', 'Halal', 'H1', '2026-12-22'), ('CKD-ib2', 'IB-2', '1.0', 'Haram', 'R4', '2026-12-22')"),
+      db.prepare("INSERT INTO public_fields (ruling_id, what, why, how, know) VALUES ('IB-d1', 'a utility token', 'It has a real use.', 'Use it freely.', NULL)"),
+    ]);
+    const html = await (await desk("/desk/inbox?item=d:IB-d1")).text();
+    expect(html).toContain("Inbox Coin");
+    expect(html).not.toContain("Hidden Coin"); // not checked yet: only counted
+    expect(html).toContain("with the Checker");
+    expect(html).toContain("What users will read");
+    expect(html).toContain("It has a real use.");
+    expect(html).toContain('action="/desk/rulings/IB-d1/approve"');
+    expect(html).toContain('name="back" value="/desk/inbox"');
+    const res = await desk("/desk/rulings/IB-d1/approve", form({ back: "/desk/inbox" }));
+    expect(res.headers.get("Location")).toBe("/desk/inbox");
+    expect(await isPublic(db, "IB-d1")).toBe(true);
+    expect(await (await desk("/desk/inbox")).text()).not.toContain("/desk/inbox?item=d:IB-d1");
+  });
+
+  it("is the desk's front page", async () => {
+    const res = await desk("/desk");
+    expect(res.headers.get("Location")).toBe("/desk/inbox");
+  });
+});
+
 describe("a question with finished answers on the desk", () => {
   it("is listed with the Checker until tested, replaces the token's draft on To do, and refuses a choice that is not shown", async () => {
     await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('SCCF-FIN', 'Finished Coin', 'FIN', 'GAME')").run();

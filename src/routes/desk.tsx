@@ -10,13 +10,16 @@ import { chooseAnswer, FINISHED_OPEN } from "../review/answers";
 import type { Bindings } from "../index";
 import { fastLane, freezeWave, waveProgress } from "../waves";
 import { weeklyReport } from "../report";
-import { CardPage, CopiesPage, KeysPage, LibraryPage, NetworksPage, QualityPage, QuestionsPage, QueuePage, RulebookPage, RulesPage, RulingPage } from "../views/pages";
+import { type InboxDraft, type InboxItem, InboxPage, CardPage, CopiesPage, KeysPage, LibraryPage, NetworksPage, QualityPage, QuestionsPage, QueuePage, RulebookPage, RulesPage, RulingPage } from "../views/pages";
 import { loadCatalog } from "../catalog/load";
 import { decideQuality, qualityView, runQuality } from "../quality";
 import { chainIdFor } from "../chains";
 import { approveSuggested, decidedChecks, decideCopy, waitingChecks, type Decision } from "../copies";
 import { decideLink, pendingLinks } from "../wraplinks";
 import { correctDetails, detailHistory } from "../details";
+import { REDRAFTS_SQL } from "./analyst";
+import { uncheckedCount } from "../review/checker";
+import { dubaiTime, nextAnalystRun } from "../schedule";
 
 export interface DeskOptions {
   config?: (env: Bindings) => AccessConfig;
@@ -77,7 +80,44 @@ export function createDesk(opts: DeskOptions = {}) {
     await next();
   });
 
-  desk.get("/", (c) => c.redirect("/desk/queue"));
+  desk.get("/", (c) => c.redirect("/desk/inbox"));
+
+  // The Inbox: every decision waiting for the Scholar, one at a time. Only what the Checker has passed or flagged;
+  // what is still with the AI Analyst or the Checker is counted, not shown.
+  desk.get("/inbox", async (c) => {
+    const db = c.env.DB;
+    const drafts = (await db.prepare(
+      `SELECT r.*, a.name, a.ticker, a.old_status, a.old_code, ${UNANSWERED} AS open_questions, ${PENDING_COLS}, ${PUBLISHED_COLS}, ${CHECK_COLS}
+       FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${OPEN} AND NOT ${FINISHED_OPEN("r.asset_id")} ORDER BY r.send_to_scholar DESC, r.created_at`,
+    ).all<Record<string, any>>()).results.filter((r) => !r.pending_at && r.check_verdict && !r.open_questions);
+    const questions = (await db.prepare(`${OPEN_QUESTIONS} ORDER BY q.created_at`).all<Record<string, any>>()).results.filter((q) => !(q.finished && !q.own_verdict));
+    const copies = (await waitingChecks(db)).filter((k) => k.check_verdict);
+    const links = await pendingLinks(db);
+    const quality = await qualityView(db);
+    const base = (r: Record<string, any>) => r.pub_status ?? r.old_status;
+    const items: InboxItem[] = [
+      ...questions.map((q) => ({ key: `q:${q.id}`, kind: "question" as const, name: q.asset_name ?? "General question", ticker: q.asset_name ? String(q.asset_name) : "?", row: q })),
+      ...[...drafts.filter((r) => base(r) !== r.status), ...drafts.filter((r) => base(r) === r.status)]
+        .map((r) => ({ key: `d:${r.id}`, kind: "draft" as const, name: r.name, ticker: r.ticker, row: r })),
+      ...copies.map((k) => ({ key: `c:${k.id}`, kind: "copy" as const, name: k.name, ticker: k.ticker, row: k })),
+      ...links.map((l) => ({ key: `l:${l.id}`, kind: "link" as const, name: l.copy_name, ticker: l.copy_ticker, row: l })),
+      ...quality.rows.map((p) => ({ key: `p:${p.id}`, kind: "point" as const, name: p.tokens.map((t: any) => t.name).join(" and "), ticker: p.tokens[0]?.ticker ?? "?", row: p })),
+      ...quality.left.map((t) => ({ key: `s:${t.rulingId}`, kind: "spot" as const, name: t.name, ticker: t.ticker, row: t as Record<string, any> })),
+    ];
+    // Questions carry the token's ticker only through its name; use the asset's ticker where the draft list knows it.
+    for (const it of items) if (it.kind === "question") it.ticker = String(it.row.asset_id ? (await db.prepare("SELECT ticker FROM assets WHERE id = ?").bind(it.row.asset_id).first<{ ticker: string }>())?.ticker ?? "?" : "?");
+    const selected = items.find((i) => i.key === c.req.query("item")) ?? items[0] ?? null;
+    let draft: InboxDraft | null = null;
+    if (selected?.kind === "draft") {
+      const r = (await load(db, selected.row.id))!;
+      const deciding = r.deciding_question ? { question: r.deciding_question as string } : await db.prepare("SELECT question FROM catalog_checks WHERE id = ? AND version = ?")
+        .bind(r.deciding_check, r.criteria_version).first<{ question: string }>();
+      const publicText = await db.prepare("SELECT what, why, how, know, usage_line FROM public_fields WHERE ruling_id = ?").bind(r.id).first<Record<string, any>>();
+      draft = { r, checks: await checksOf(db, r.id), decidingText: deciding?.question ?? null, publicText, networks: [] };
+    }
+    const onTheWay = { checker: (await uncheckedCount(db)).n, analyst: (await db.prepare(REDRAFTS_SQL).all()).results.length, nextRun: `${dubaiTime(nextAnalystRun())} (Dubai)` };
+    return c.html(<InboxPage items={items} selected={selected} draft={draft} onTheWay={onTheWay} health={asShown(await latestHealth(db))} />);
+  });
 
   desk.get("/queue", async (c) => {
     const db = c.env.DB;

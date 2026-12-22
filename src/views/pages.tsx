@@ -5,6 +5,7 @@ import type { Health } from "../health";
 import type { Catalog } from "../catalog/load";
 import { CODE_BY_ID, CODES, outcomeStatus, SECTIONS, STANDING } from "../rulebook";
 import { Layout, Section, Status } from "./layout";
+import { NAJM_STAR } from "./brand";
 import { ANALYST_SCHEDULE_TEXT, dubaiTime, nextAnalystRun } from "../schedule";
 import { chainIdFor, SWAP_CHAINS } from "../chains";
 import { suggestion, type CheckFacts } from "../copies";
@@ -1128,3 +1129,235 @@ export const KeysPage = ({ clients, newKey, name }: { clients: Row[]; newKey?: s
     </Section>
   </Layout>
 );
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The Inbox (redesign step 2, 22 December 2026): the one place for decisions. One item at a time, everything needed to
+// decide beside it, and the same actions as before. What is still with the AI Analyst or the Checker only counts here.
+
+export type InboxKind = "question" | "draft" | "copy" | "link" | "point" | "spot";
+export interface InboxItem { key: string; kind: InboxKind; name: string; ticker: string; row: Row }
+export interface InboxDraft { r: Row; checks: Row[]; decidingText: string | null; publicText: Row | null; networks: Row[] }
+
+const KIND_LABEL: Record<InboxKind, string> = {
+  question: "A question", draft: "A draft", copy: "A copy", link: "A wrapped token", point: "Data check", spot: "Spot-check",
+};
+const KIND_ICON: Record<InboxKind, string> = { question: "?", draft: "✎", copy: "⧉", link: "⧉", point: "!", spot: "✓" };
+
+const monogram = (ticker: string) => (ticker || "?").replace(/[^\p{L}\p{N}]/gu, "").slice(0, 4).toUpperCase() || "?";
+const Coin = ({ ticker, status, size = 48 }: { ticker: string; status?: string | null; size?: number }) => {
+  const m = monogram(ticker);
+  return <span class={`coin ${String(status ?? "").split(" ")[0]}`} style={`--s:${size}px;font-size:${Math.round(size * (m.length >= 4 ? 0.24 : m.length === 3 ? 0.28 : 0.32))}px`} aria-hidden="true">{m}</span>;
+};
+
+/** The decision buttons for a draft: approve, or send back with a note. Nothing else is needed here. */
+const DraftActions = ({ r, back }: { r: Row; back: string }) => (
+  <div class="decide">
+    <form method="post" action={`/desk/rulings/${r.id}/approve`} class="grow">
+      <input type="hidden" name="back" value={back} />
+      <button class="big-go">✓ Publish as {r.status}</button>
+    </form>
+    <details class="grow">
+      <summary class="big-ghost">↩ Send back</summary>
+      <form method="post" action={`/desk/rulings/${r.id}/return`} style="margin-top:10px">
+        <input type="hidden" name="back" value={back} />
+        <label class="field">What should change? <textarea name="note" rows={3} required></textarea></label>
+        <p style="margin:8px 0 0"><button class="ghost">Send the note to the AI Analyst</button></p>
+      </form>
+    </details>
+  </div>
+);
+
+const PublicText = ({ status, t }: { status: string; t: Row | null }) => t ? (
+  <div class={`users-read u-${status.split(" ")[0]}`}>
+    <p class="ur-head"><span>What users will read</span><b>{status}</b></p>
+    <div class="ur-body">
+      {t.usage_line && <p><b>{t.usage_line}</b></p>}
+      <p><span class="muted">What it is:</span> {t.what}</p>
+      <p><span class="muted">Why this ruling:</span> {t.why}</p>
+      <p><span class="muted">How to use it:</span> {t.how}</p>
+      {t.know && <p><span class="muted">Things to know:</span> {t.know}</p>}
+    </div>
+  </div>
+) : null;
+
+const DraftDecision = ({ d }: { d: InboxDraft }) => {
+  const { r, checks, decidingText, publicText } = d;
+  const before = r.pub_status ? { s: r.pub_status, c: r.pub_code, l: "Users see now" } : r.old_status ? { s: r.old_status, c: r.old_code, l: "Old system" } : null;
+  return (
+    <>
+      <div class="ib-compare">
+        <div><span class="muted">{before?.l ?? "Users see now"}</span>{before ? <Status status={before.s} code={before.c} big /> : <span class="muted big-note">Not rated yet</span>}</div>
+        <span class="arrow" aria-hidden="true">→</span>
+        <div><span class="muted">New ruling</span><Status status={r.status} code={r.code} big /></div>
+      </div>
+      <InShort r={r} checks={checks} decidingText={decidingText} />
+      <RuleBox rule={decidingText ? { checkId: r.deciding_check, wording: decidingText } : null} mentions={[r.code, r.pub_code]} />
+      <PublicText status={r.status} t={publicText} />
+      <div class="ib-panel"><CheckDetails r={r} /></div>
+      <CheckYourself places={checks.map((c) => ({ url: c.source_url, lookFor: c.evidence ?? undefined }))} coingeckoId={r.coingecko_id} />
+      <details class="ib-more"><summary>The AI Analyst's full briefing</summary><Briefing json={r.briefing ?? null} /></details>
+      <DraftActions r={r} back="/desk/inbox" />
+    </>
+  );
+};
+
+const CopyDecision = ({ k }: { k: Row }) => {
+  const sug = suggestion(k as CheckFacts);
+  const addresses = parsed<{ chainId: number; address: string }[]>(k.addresses, []);
+  const evidence = parsed<{ text: string; sourceUrl: string; accessedAt: string }[]>(k.evidence, []);
+  const yes = (v: string) => <span class={`ans ans-${v === "yes" ? "no" : v === "no" ? "yes" : "not_found"}`}>{ANSWER[v] ?? v}</span>;
+  return (
+    <>
+      <div class="ib-compare">
+        <div><span class="muted">Original</span><b>{k.original_name}</b></div>
+        <span class="arrow" aria-hidden="true">⧉</span>
+        <div><span class="muted">{KIND[k.kind] ?? k.kind}</span><b>{k.name}</b><span class="muted">{chainNames(k.chain_ids)}</span></div>
+      </div>
+      <p class="lead"><RichText text={k.summary} /></p>
+      <ul class="facts">
+        <li><span>Backing held by</span><b>{k.backing_held_by} ({k.backing_name})</b></li>
+        <li><span>Anyone can verify the backing</span>{yes(k.backing_verifiable === "yes" ? "yes" : k.backing_verifiable)}</li>
+        <li><span>Adds a feature, such as yield</span><span class={`ans ans-${k.added_feature === "no" ? "no" : "yes"}`}>{ANSWER[k.added_feature] ?? k.added_feature}</span></li>
+        <li><span>The facts point to</span><b>{sug.outcome === "inherits" ? "Same as the original" : sug.outcome === "own_ruling" ? "Its own ruling" : "Your judgment"}</b></li>
+      </ul>
+      <p class="muted">{sug.reason}</p>
+      <div class="ib-panel"><CheckDetails r={k} /></div>
+      <div class="own-check"><p class="lbl">Check it yourself</p><ul>
+        {evidence.map((e) => <li><SourceLink url={e.sourceUrl} /><span><RichText text={e.text} /></span></li>)}
+        {addresses.map((a) => <li><Address network={a.chainId} address={a.address} /><span>{SWAP_CHAINS.find((c) => c.chainId === a.chainId)?.name ?? a.chainId}</span></li>)}
+      </ul></div>
+      <form method="post" action={`/desk/copies/${k.id}/decide`} class="decide-form">
+        <input type="hidden" name="back" value="/desk/inbox" />
+        <div class="decide">
+          <button class="big-go grow" name="decision" value="inherits">✓ Same as the original</button>
+          <button class="big-ghost grow" name="decision" value="own_ruling">Needs its own ruling</button>
+        </div>
+        <details class="ib-more"><summary>Send back, or name its own SCCF id</summary>
+          <label class="field">Note (required to send back) <textarea name="note" rows={2}></textarea></label>
+          <label class="field">Its own SCCF id, if it already has one <input name="ownAssetId" /></label>
+          <p style="margin:8px 0 0"><button class="ghost" name="decision" value="returned">↩ Send back to the AI Analyst</button></p>
+        </details>
+      </form>
+    </>
+  );
+};
+
+const LinkDecision = ({ l }: { l: Row }) => (
+  <>
+    <div class="ib-compare">
+      <div><span class="muted">Original</span><b>{l.original_name}</b></div>
+      <span class="arrow" aria-hidden="true">⧉</span>
+      <div><span class="muted">Wrapped token</span><b>{l.copy_name}</b></div>
+    </div>
+    <p class="lead"><RichText text={l.note} /></p>
+    <p class="muted">{l.has_feature ? "It adds a feature, so it will take the stricter of its own ruling and the original's." : "It adds nothing, so it will show the original's ruling."}</p>
+    <form method="post" action={`/desk/wrap-links/${l.id}/decide`}>
+      <input type="hidden" name="back" value="/desk/inbox" />
+      <div class="decide">
+        <button class="big-go grow" name="decision" value="confirmed">✓ Yes, it is a copy of {l.original_name}</button>
+        <details class="grow"><summary class="big-ghost">No</summary>
+          <label class="field" style="margin-top:10px">Why not? <textarea name="note" rows={2} required></textarea></label>
+          <p style="margin:8px 0 0"><button class="ghost" name="decision" value="rejected">Reject the link</button></p>
+        </details>
+      </div>
+    </form>
+  </>
+);
+
+const PointDecision = ({ p }: { p: Row }) => (
+  <>
+    <div class="ib-tokens">{p.tokens.map((t: TokenRef) => (
+      <div class="ib-token"><Coin ticker={t.ticker} status={t.status} size={64} /><b>{t.name}</b><span class="muted">{t.ticker}</span><Status status={t.status} code={t.code} />
+        <a class="src" href={`/desk/rulings/${t.rulingId}`}>Open the ruling</a></div>
+    ))}</div>
+    <ul class="facts">{p.points.map((f: any) => <li><span class={CHECKS[f.check as keyof typeof CHECKS].level === "fix" ? "flag" : "muted"}>{CHECKS[f.check as keyof typeof CHECKS].title}</span><b>{f.detail}</b></li>)}</ul>
+    <p class="muted">{p.points.map((f: any) => CHECKS[f.check as keyof typeof CHECKS].help).filter((x: string, i: number, a: string[]) => a.indexOf(x) === i).join(" ")}</p>
+    <div class="decide">
+      <form method="post" action="/desk/quality/decide" class="grow">
+        <input type="hidden" name="row" value={p.id} /><input type="hidden" name="back" value="/desk/inbox" />
+        <button class="big-go">✓ This is fine</button>
+      </form>
+      {p.tokens.length === 1 ? <div class="grow"><RedraftHere id={p.tokens[0].rulingId} back="/desk/inbox" /></div>
+        : <p class="muted grow">If one of them is wrong, open it and send that one back.</p>}
+    </div>
+  </>
+);
+
+const SpotDecision = ({ t }: { t: Row }) => (
+  <>
+    <div class="ib-compare"><div><span class="muted">Published</span><Status status={t.status} code={t.code} big /></div></div>
+    {t.text && <PublicText status={t.status} t={t.text} />}
+    {t.text?.deciding && <p class="muted">Decided by the question: {t.text.deciding}</p>}
+    <div class="decide">
+      <form method="post" action="/desk/quality/decide" class="grow">
+        <input type="hidden" name="spot" value={t.rulingId} /><input type="hidden" name="back" value="/desk/inbox" />
+        <button class="big-go">✓ Looks right</button>
+      </form>
+      <div class="grow"><RedraftHere id={t.rulingId} back="/desk/inbox" /></div>
+    </div>
+  </>
+);
+
+export const InboxPage = ({ items, selected, draft, onTheWay, health }: {
+  items: InboxItem[]; selected: InboxItem | null; draft: InboxDraft | null;
+  onTheWay: { checker: number; analyst: number; nextRun: string }; health: Health | null;
+}) => {
+  const n = items.length, ring = 2 * Math.PI * 30;
+  const what = selected && (selected.kind === "question" ? selected.row.question : selected.kind === "draft" ? "Do you agree with this ruling?"
+    : selected.kind === "copy" ? `Should it follow the ruling of ${selected.row.original_name}?` : selected.kind === "link" ? `Is it a copy of ${selected.row.original_name}?`
+    : selected.kind === "point" ? (selected.row.tokens.length > 1 ? "The data check found these together. Is everything right?" : "The data check found this. Is the ruling right?")
+    : "Does this published ruling look right?");
+  return (
+    <Layout title="Inbox" active="/desk/inbox">
+      <div class="inbox">
+        <aside class="ib-list" aria-label="Waiting for your decision">
+          <div class="ib-sum">
+            <svg width="72" height="72" viewBox="0 0 72 72" role="img" aria-label={`${n} waiting`}>
+              <circle cx="36" cy="36" r="30" fill="none" stroke="var(--line)" stroke-width="8" />
+              <circle cx="36" cy="36" r="30" fill="none" stroke="var(--brand)" stroke-width="8" stroke-linecap="round" stroke-dasharray={`${n ? ring : 0.01} ${ring}`} transform="rotate(-90 36 36)" />
+              <text x="36" y="44" text-anchor="middle" font-size="22" font-weight="700" fill="var(--ink)">{n}</text>
+            </svg>
+            <b>{n === 0 ? "Nothing waiting" : n === 1 ? "decision for you" : "decisions for you"}</b>
+          </div>
+          {items.map((it) => (
+            <a class={`ib-item${it.key === selected?.key ? " on" : ""}`} href={`/desk/inbox?item=${encodeURIComponent(it.key)}`} aria-current={it.key === selected?.key ? "page" : undefined}>
+              <Coin ticker={it.ticker} status={it.kind === "draft" ? it.row.status : null} />
+              <span class="t"><b>{it.name}</b><span class="muted">{KIND_LABEL[it.kind]}</span></span>
+              <span class="k" aria-hidden="true">{KIND_ICON[it.kind]}</span>
+            </a>
+          ))}
+          <p class="ib-way-h">On the way to you</p>
+          <div class="ib-way">
+            <a href="/desk/queue#testing"><b>{onTheWay.checker}</b><span>with the Checker</span></a>
+            <a href="/desk/queue#returned"><b>{onTheWay.analyst}</b><span>being redrafted</span></a>
+          </div>
+          <p class="muted" style="margin:10px 0 0">The AI Analyst runs next {onTheWay.nextRun}.</p>
+          {health && health.level !== "green" && <p style="margin:10px 0 0"><a class="flag" href="/desk/queue">The engine needs a look: see To do</a></p>}
+        </aside>
+        <section class="ib-main">
+          {!selected ? (
+            <div class="ib-empty"><img src={NAJM_STAR} alt="" width="120" height="117" /><h2>All done for now</h2><p class="muted">New items arrive after the night runs.</p></div>
+          ) : (
+            <>
+              <div class="ib-head">
+                <Coin ticker={selected.ticker} status={selected.kind === "draft" ? selected.row.status : null} size={72} />
+                <div class="grow"><h2>{selected.name}</h2><span class="muted">{KIND_LABEL[selected.kind]}{selected.ticker ? ` · ${selected.ticker}` : ""}</span></div>
+                {selected.kind === "draft" && <a class="src" href={`/desk/rulings/${selected.row.id}`}>Full record</a>}
+              </div>
+              {selected.kind === "question" ? <QuestionBox q={selected.row} back="/desk/inbox" /> : (
+                <>
+                  <p class="ib-ask">{what}</p>
+                  {selected.kind === "draft" && draft ? <DraftDecision d={draft} />
+                    : selected.kind === "copy" ? <CopyDecision k={selected.row} />
+                    : selected.kind === "link" ? <LinkDecision l={selected.row} />
+                    : selected.kind === "point" ? <PointDecision p={selected.row} />
+                    : selected.kind === "spot" ? <SpotDecision t={selected.row} /> : null}
+                </>
+              )}
+            </>
+          )}
+        </section>
+      </div>
+    </Layout>
+  );
+};
