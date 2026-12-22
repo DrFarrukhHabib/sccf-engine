@@ -83,6 +83,30 @@ th[data-sortable]{cursor:pointer;user-select:none}th[data-sortable]:hover{color:
 .own-check ul{margin:0;padding:0;list-style:none}.own-check li{display:flex;gap:12px;align-items:baseline;margin:0 0 8px}.own-check li span{color:var(--soft);font-size:11pt}
 .answers{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:0 0 12px}.answer{display:flex;flex-direction:column;border:2px solid var(--line-2);border-radius:14px;padding:14px 16px;background:var(--card)}.answer p{margin:0 0 8px}.answer .an-label{font-weight:700;font-size:12.5pt}.answer button{margin-top:auto}
 .an-Halal{border-color:var(--halal)}.an-Doubtful{border-color:var(--doubt)}.an-Haram{border-color:var(--haram)}.an-Check{border-color:var(--check)}.none-fits summary{display:inline-block;cursor:pointer;font-weight:600;padding:8px 16px;border:1px solid var(--line-2);border-radius:10px}
+.inbox{display:grid;grid-template-columns:minmax(260px,320px) 1fr;gap:24px;align-items:start}@media(max-width:900px){.inbox{grid-template-columns:1fr}}
+.ib-list{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;position:sticky;top:12px}
+.ib-sum{display:flex;align-items:center;gap:14px;margin-bottom:12px}.ib-sum b{font-size:16pt;line-height:1.2}
+.ib-item{display:flex;align-items:center;gap:12px;min-height:64px;padding:8px 12px;margin:0 0 8px;border-radius:14px;border:2px solid transparent;background:var(--card-2);color:var(--ink);text-decoration:none}
+.ib-item:hover{border-color:var(--line-2)}.ib-item.on{border-color:var(--brand);background:var(--bg-2)}.ib-item .t{flex:1;display:flex;flex-direction:column}.ib-item .k{color:var(--soft);font-size:16pt;width:24px;text-align:center}
+.coin{flex:none;width:var(--s);height:var(--s);border-radius:50%;display:grid;place-items:center;font-weight:700;letter-spacing:-.02em;border:3px solid var(--check,#8fb8ff);color:var(--ink);background:var(--card)}
+.coin.Halal{border-color:var(--halal);background:var(--halal-bg)}.coin.Doubtful{border-color:var(--doubt);background:var(--doubt-bg)}.coin.Haram{border-color:var(--haram);background:var(--haram-bg)}
+.ib-way-h{margin:18px 0 8px;font-weight:600;color:var(--soft)}.ib-way{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ib-way a{display:flex;flex-direction:column;padding:10px 12px;border-radius:14px;background:var(--card-2);color:var(--ink);text-decoration:none;border:1px solid var(--line)}.ib-way a b{font-size:18pt;line-height:1}.ib-way a span{color:var(--soft);font-size:10.5pt}
+.ib-main{min-width:0}.ib-head{display:flex;flex-wrap:wrap;align-items:center;gap:14px 18px;margin-bottom:8px}.ib-head h2{margin:0;font-size:24pt;line-height:1.1}.grow{flex:1 1 240px}
+.ib-ask{font-size:17pt;font-weight:600;line-height:1.3;margin:14px 0 16px}.lead{font-size:13pt}
+.ib-compare{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:16px 28px;padding:20px;border-radius:18px;background:var(--card);border:1px solid var(--line);margin:0 0 14px}
+.ib-compare>div{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}.ib-compare .arrow{font-size:28pt;color:var(--soft)}.big-note{font-size:14pt}
+.users-read{border-radius:16px;overflow:hidden;border:1px solid var(--line-2);margin:14px 0;background:#fff;color:#0c1426}.ur-head{display:flex;justify-content:space-between;gap:10px;margin:0;padding:10px 16px;color:#fff;background:#46536a}
+.u-Halal .ur-head{background:#0b7a59}.u-Doubtful .ur-head{background:#855206}.u-Haram .ur-head{background:#b0293e}.u-Check .ur-head{background:#1f4fb5}.ur-body{padding:12px 16px}.ur-body p{margin:0 0 8px}.users-read .muted{color:#46536a}
+.ib-panel{border:1px solid var(--line);border-radius:14px;padding:4px 16px;margin:12px 0;background:var(--card)}
+.facts{list-style:none;margin:12px 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.facts li{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border-radius:14px;background:var(--card);border:1px solid var(--line)}.facts li>span:first-child{color:var(--soft);font-size:10.5pt}
+.ib-tokens{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:0 0 12px}.ib-token{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:16px;border-radius:16px;background:var(--card);border:1px solid var(--line)}
+.decide{display:flex;flex-wrap:wrap;gap:12px;margin:18px 0 6px;align-items:flex-start}.decide form{margin:0}
+.big-go{width:100%;min-height:56px;border-radius:16px;border:0;background:var(--brand);color:#04110c;font-weight:700;font-size:14pt;cursor:pointer}
+[data-theme=light] .big-go{background:var(--brand-ink);color:#fff}
+.big-ghost{display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;min-height:56px;border-radius:16px;border:2px solid var(--line-2);background:var(--card);color:var(--ink);font-weight:600;font-size:13pt;cursor:pointer;list-style:none}
+details>summary.big-ghost::-webkit-details-marker{display:none}.ib-more{margin:12px 0}.ib-more>summary{cursor:pointer;font-weight:600;padding:8px 0}
+.ib-empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:60px 0}.ib-empty h2{margin:6px 0 0}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}
 .chip{font:inherit;font-size:11pt;cursor:pointer;padding:8px 14px;border-radius:10px;border:1.5px solid var(--line-2);background:var(--card);color:var(--ink);text-align:left}
 .chip:hover{border-color:var(--q);background:var(--q-bg)}
@@ -333,6 +357,7 @@ restorePos();
 `;
 
 const MENU: [string, string][] = [
+  ["/desk/inbox", "Inbox"],
   ["/desk/queue", "To do"],
   ["/desk/questions", "Questions"],
   ["/desk/copies", "Copies"],
@@ -358,7 +383,7 @@ export function Layout({ title, active, children }: { title: string; active?: st
         <div class="topline"></div>
         <header>
           <div class="bar">
-            <a class="brand" href="/desk/queue">
+            <a class="brand" href="/desk/inbox">
               <img class="logo" src={NAJM_STAR} alt="Najm" />
               <span>Scholar's Desk<small>Najm Screener</small></span>
             </a>
