@@ -129,6 +129,8 @@ describe("the whole check", () => {
     await runDaily({ DB: db, BACKUPS: env.BACKUPS } as any, { listings: async () => listings, writeRegister: async () => {} });
     await importCatalog(db, catalogFixture as any);
     await runQuality(db);
+    // After a good night the Checker has looked at every draft (those left by the tests above included).
+    await db.prepare("INSERT OR IGNORE INTO draft_checks (ruling_id, asset_id, verdict, summary, problems, opened, at) SELECT id, asset_id, 'passed', 'ok', '[]', '[]', created_at FROM rulings").run();
     const quiet = async () => Response.json({ data: { viewer: { accounts: [{ d1AnalyticsAdaptiveGroups: [{ sum: { rowsRead: 40_000, rowsWritten: 900 }, dimensions: { date: "2026-12-09" } }], d1StorageAdaptiveGroups: [] }] } } });
     const h = await runHealth({ DB: db, BACKUPS: env.BACKUPS, CF_ACCOUNT_ID: "acct", CF_ANALYTICS_TOKEN: "tok" }, new Date(Date.now() + 90 * 60_000), { fetch: quiet });
     expect(h.checks.filter((c) => c.level !== "green")).toEqual([]);

@@ -604,3 +604,22 @@ describe("the AI Analyst can look up a token's SCCF id", () => {
     expect((await call("/analyst/assets?q=a")).status).toBe(422);
   });
 });
+
+describe("a token approved after a return note", () => {
+  it("leaves the redraft list: the Scholar has settled it", async () => {
+    const { approve } = await import("../src/review/approve");
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('SET-1', 'Settled', 'SET', 'UTIL')"),
+      env.DB.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES ('SET-a', 'SET-1', '1.0', 'Halal', 'H1', '2026-12-21T20:00:00Z')"),
+      env.DB.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES ('SET-b', 'SET-1', '1.0', 'Halal', 'H1', '2026-12-21T21:00:00Z')"),
+      env.DB.prepare("INSERT INTO questions (id, asset_id, ruling_id, question, answer, answered_at) VALUES ('SET-q', 'SET-1', 'SET-a', 'Returned by the Checker: prepare this token again.', 'The result does not follow the answer.', '2026-12-22T00:45:00Z')"),
+      env.DB.prepare("INSERT INTO draft_checks VALUES ('SET-a', 'SET-1', 'returned', 'x', '[]', '[]', '2026-12-22T00:45:00Z')"),
+      env.DB.prepare("INSERT INTO draft_checks VALUES ('SET-b', 'SET-1', 'passed', 'x', '[]', '[]', '2026-12-22T00:45:00Z')"),
+      env.DB.prepare("INSERT INTO events (asset_id, ruling_id, type, at, detail) VALUES ('SET-1', 'SET-a', 'Return', '2026-12-22T00:45:00Z', 'By the Checker')"),
+    ]);
+    const queue = async () => ((await (await app.request("/analyst/queue", { headers: { Authorization: "Bearer test-analyst-key" } }, env)).json()) as any).redrafts.map((r: any) => r.assetId);
+    expect(await queue()).toContain("SET-1");
+    await approve(env.DB, "SET-b", "Shariah Scholar");
+    expect(await queue()).not.toContain("SET-1");
+  });
+});
