@@ -75,7 +75,7 @@ Avoid technical words. When one is needed (staking, governance, perpetual future
 
 ## Choosing the batch
 
-Each run reviews up to 15 tokens, taken from `GET /queue` in this order until the batch is full:
+Each run reviews up to 10 tokens (the Scholar's decision of 22 December 2026, so that the Checker keeps up), taken from `GET /queue` in this order until the batch is full:
 
 1. **`requests`**: tokens the Scholar asked for. Identify the token, register it with `POST /assets` if it is not registered, review it, then `POST /requests/:id/done`.
 2. **`fastLane`**: big newcomers that have stayed in the top 100 for 7 nights running. Register any without an `assetId`, then review.
