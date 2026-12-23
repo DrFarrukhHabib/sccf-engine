@@ -11,7 +11,7 @@ Code: `src/health.ts`, `src/usage.ts`. Results are stored in `job_runs` (job `he
 | Nightly backup | file in R2, at least half the previous size | under half the previous size | no backup in 26 h, file missing |
 | Market ranking | updated within 26 h, 450+ tokens | 26–50 h, or under 450 tokens | over 50 h, or none |
 | Returned tokens | none waiting over 2 days | over 2 days | over 4 days |
-| Copies and wrapped tokens | every list that holds work moved within 2 days | a list has not moved for over 2 days | over 4 days |
+| Copies and wrapped tokens | every list that holds work moved within 2 days (the search for new copies pauses while over 10 copies wait for the Checker) | a list has not moved for over 2 days | over 4 days |
 | Checker | no draft has waited over 2 days for its check | over 2 days | over 4 days |
 | Data check | ran within 26 h, nothing wrong or missing in the published rulings | something wrong or missing, or late | never |
 | Database usage | under 60% of every limit | 60% or more of a limit, or not connected | 85% or more of a limit |
