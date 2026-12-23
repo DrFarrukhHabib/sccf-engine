@@ -48,6 +48,11 @@ export const PRIORITY_TICKERS = ["ETH", "BNB", "POL", "USDC", "USDT", "DAI", "BT
   "ATOM", "CRV", "APE", "WBTC", "FRAX", "TON", "ICP", "JITOSOL", "XCN", "COW", "CC", "ACU", "ESP"];
 /** Assets offered for a copy survey per AI Analyst run. */
 export const SURVEY_BATCH = 10;
+/**
+ * While more copy checks than this wait for the Checker, no new assets are offered for a survey (the Scholar's decision,
+ * 23 December 2026). Returned copies and the ones he asked for first are never held back.
+ */
+export const SURVEY_PAUSE_OVER = 10;
 
 export interface CopySubmission {
   copyId?: string;
@@ -254,7 +259,12 @@ export async function copyQueue(db: D1Database, limit = SURVEY_BATCH) {
      ORDER BY d.at`,
   ).all()).results;
   const order = PRIORITY_TICKERS.map((t, i) => `WHEN '${t}' THEN ${i}`).join(" ");
-  const survey = (await db.prepare(
+  const unchecked = (await db.prepare(
+    `SELECT COUNT(*) AS n FROM copy_checks k WHERE NOT EXISTS (SELECT 1 FROM copy_decisions d WHERE d.check_id = k.id)
+       AND NOT EXISTS (SELECT 1 FROM copy_reviews v WHERE v.check_id = k.id)`,
+  ).first<{ n: number }>())!.n;
+  const surveyPaused = unchecked > SURVEY_PAUSE_OVER;
+  const survey = surveyPaused ? [] : (await db.prepare(
     `WITH cur AS (
        SELECT r.asset_id, r.status, ROW_NUMBER() OVER (PARTITION BY r.asset_id ORDER BY s.at DESC) AS rn
        FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved', 'standing')
@@ -270,7 +280,7 @@ export async function copyQueue(db: D1Database, limit = SURVEY_BATCH) {
   ).all<{ original: string; copy: string; chain_ids: string }>()).results.map((r) => ({ ...r, chains: JSON.parse(r.chain_ids) as number[] }));
   const priority = PRIORITY_COPIES.filter((t) => !have.some((h) => h.original === t.originalTicker && h.copy === t.copyTicker
     && h.chains.some((id) => (t.chainIds as readonly number[]).includes(id))));
-  return { returned, priority, survey };
+  return { returned, priority, survey, surveyPaused, unchecked };
 }
 
 /** Records that the AI Analyst looked for an asset's copies on the six swap chains. */

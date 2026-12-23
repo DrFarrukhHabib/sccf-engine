@@ -201,6 +201,34 @@ describe("the copy survey list", () => {
     expect((await post("/analyst/copies/surveys", { assetId: "CP-ETH", found: -1 })).status).toBe(422);
     expect(await ids()).toEqual(["CP-USDC", "CP-LINK"]);
   });
+
+  it("pauses while more than 10 copy checks wait for the Checker, and opens again by itself", async () => {
+    const { listsCheck } = await import("../src/health");
+    const queue = async () => (await analystGet("/analyst/queue")).copies;
+    const waiting = async (n: number) => {
+      const id = `CKD-P${n}`;
+      await db.prepare("INSERT INTO copies (id, original_asset_id, name, ticker, kind, created_at) VALUES (?, 'CP-LINK', ?, 'PLINK', 'bridged', '2099-01-01T00:00:00Z')").bind(id, id).run();
+      await db.prepare(`INSERT INTO copy_checks (id, copy_id, chain_ids, addresses, backing_held_by, backing_name, backing_verifiable, added_feature, summary, evidence, created_at)
+        VALUES (?, ?, '[1]', '[]', 'issuer', 'x', 'yes', 'no', 'x', '[]', '2099-01-01T00:00:00Z')`).bind(id, id).run();
+    };
+    for (let n = 1; n <= 10; n++) await waiting(n);
+    expect(await queue()).toMatchObject({ surveyPaused: false, unchecked: 10 });
+    expect((await queue()).survey.length).toBeGreaterThan(0);
+    await waiting(11);
+    const paused = await queue();
+    expect(paused).toMatchObject({ surveyPaused: true, survey: [], unchecked: 11 });
+    expect(paused.priority.length).toBeGreaterThan(0); // what the Scholar asked for first is never held back
+    const line = await listsCheck(db, new Date("2099-01-01T01:00:00Z"));
+    expect(line.reason).toContain("paused while the Checker has 11 copies to test");
+    // The Checker works one off, 9 days later: the list opens again, and the pause itself is not counted as a delay.
+    await db.prepare("INSERT INTO copy_reviews VALUES ('CKD-P1', 'CKD-P1', 'passed', 'ok', '[]', '[]', '2099-01-10T00:00:00Z')").run();
+    expect((await queue()).surveyPaused).toBe(false);
+    const after = await listsCheck(db, new Date("2099-01-10T01:00:00Z"));
+    expect(after.reason).not.toMatch(/no progress[^.]*have not been looked for|paused/);
+    // A stall after that is still reported.
+    expect((await listsCheck(db, new Date("2099-01-13T01:00:00Z"))).reason).toMatch(/no progress[^.]*have not been looked for/);
+    for (let n = 2; n <= 11; n++) await db.prepare("INSERT INTO copy_reviews VALUES (?1, ?1, 'passed', 'ok', '[]', '[]', '2099-01-10T00:00:00Z')").bind(`CKD-P${n}`).run();
+  });
 });
 
 describe("native coins and the priority list", () => {

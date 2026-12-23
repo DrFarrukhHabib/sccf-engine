@@ -130,8 +130,8 @@ export async function listsCheck(db: D1Database, now: Date): Promise<Check> {
   const copies = await copyQueue(db, 1);
   const links = await linkQueue(db);
   const last = (await db.prepare(
-    "SELECT (SELECT MAX(created_at) FROM copy_checks) AS checked, (SELECT MAX(at) FROM copy_surveys) AS surveyed, (SELECT MAX(at) FROM wrap_link_proposals) AS proposed, (SELECT MAX(at) FROM wrap_link_decisions WHERE decision = 'rejected') AS rejected",
-  ).first<{ checked: string | null; surveyed: string | null; proposed: string | null; rejected: string | null }>())!;
+    "SELECT (SELECT MAX(created_at) FROM copy_checks) AS checked, (SELECT MAX(at) FROM copy_surveys) AS surveyed, (SELECT MAX(at) FROM copy_reviews) AS reviewed, (SELECT MAX(at) FROM wrap_link_proposals) AS proposed, (SELECT MAX(at) FROM wrap_link_decisions WHERE decision = 'rejected') AS rejected",
+  ).first<{ checked: string | null; surveyed: string | null; reviewed: string | null; proposed: string | null; rejected: string | null }>())!;
   // Only copies whose original has an approved ruling can be submitted.
   const ruled = new Set((await db.prepare(
     `SELECT DISTINCT UPPER(a.ticker) AS t FROM assets a JOIN rulings r ON r.asset_id = a.id JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved', 'standing')
@@ -148,16 +148,18 @@ export async function listsCheck(db: D1Database, now: Date): Promise<Check> {
   const lists = [
     { n: copies.returned.length, what: "copies you returned", since: latest(oldest(copies.returned.map((r) => r.returnedAt as string))) },
     { n: priority.length, what: "copies you asked for first", since: latest(last.checked) },
-    { n: copies.survey.length, what: "Halal tokens whose copies have not been looked for", since: latest(last.surveyed, last.checked), many: true },
+    // Empty while paused for the Checker's backlog; its last review is when the list can have opened again.
+    { n: copies.survey.length, what: "Halal tokens whose copies have not been looked for", since: latest(last.surveyed, last.checked, last.reviewed), many: true },
     { n: links.unlinked.length, what: "wrapped tokens not linked to their original", since: latest(last.proposed, last.rejected, waitingFrom) },
     { n: links.followOriginal.length, what: "wrapped tokens whose original's ruling changed", since: latest(oldest(links.followOriginal.map((f) => f.originalChangedAt))) },
   ].filter((l) => l.n > 0);
   const days = (l: { since: string }) => hoursSince(l.since, now) / 24;
   const stuck = lists.filter((l) => days(l) > STUCK_AMBER_DAYS);
   const name = (l: { n: number; what: string; many?: boolean }) => (l.many ? l.what : `${l.what} (${l.n})`);
-  if (!stuck.length) return { ...base, level: "green", reason: lists.length ? `In progress: ${lists.map(name).join("; ")}.` : "Nothing waiting." };
+  const paused = copies.surveyPaused ? ` The search for new copies is paused while the Checker has ${copies.unchecked} copies to test.` : "";
+  if (!stuck.length) return { ...base, level: "green", reason: `${lists.length ? `In progress: ${lists.map(name).join("; ")}.` : "Nothing waiting."}${paused}` };
   const level: Level = stuck.some((l) => days(l) > STUCK_RED_DAYS) ? "red" : "amber";
-  return { ...base, level, reason: `The AI Analyst has made no progress for over ${level === "red" ? STUCK_RED_DAYS : STUCK_AMBER_DAYS} days on: ${stuck.map(name).join("; ")}.` };
+  return { ...base, level, reason: `The AI Analyst has made no progress for over ${level === "red" ? STUCK_RED_DAYS : STUCK_AMBER_DAYS} days on: ${stuck.map(name).join("; ")}.${paused}` };
 }
 
 /** When the Checker started: waiting is never counted from before it. */
