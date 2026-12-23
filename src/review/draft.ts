@@ -34,18 +34,23 @@ export interface DraftBody {
   /** Gold and silver tokens: the metal behind the token. The same metal is exchanged only in equal weight. */
   metal?: string;
   /** A plain-language report for the Scholar, in full sentences. Internal only. */
-  briefing?: { project?: string; token?: string; findings?: string[]; uncertain?: string[]; reasoning?: string } | null;
+  briefing?: { project?: string; token?: string; findings?: string[]; uncertain?: string[]; reasoning?: string;
+    /** The strongest point for a different ruling, and whether it is serious (a judgment call) or not (a clear case). */
+    otherSide?: { point?: string; serious?: boolean } } | null;
 }
 
 /** Checks the Scholar's briefing; returns what is missing, or null when it is complete. */
-function briefingProblem(b: DraftBody["briefing"]): string | null {
-  const need = "briefing is required: {project, token, findings, uncertain, reasoning} in full, plain sentences";
+function briefingProblem(b: DraftBody["briefing"], asking?: string): string | null {
+  const need = "briefing is required: {project, token, findings, uncertain, reasoning, otherSide} in full, plain sentences";
   if (!b || typeof b !== "object") return need;
   for (const k of ["project", "token", "reasoning"] as const)
     if (typeof b[k] !== "string" || b[k]!.trim().length < 30) return `briefing.${k} needs at least one full sentence`;
   if (!Array.isArray(b.findings) || b.findings.filter((f) => typeof f === "string" && f.trim()).length < 2)
     return "briefing.findings needs at least two findings, each a full sentence";
   if (b.uncertain !== undefined && !Array.isArray(b.uncertain)) return "briefing.uncertain must be a list (it may be empty)";
+  // A finished answer to a question needs none: the question itself puts both sides.
+  if (!asking && (typeof b.otherSide?.point !== "string" || b.otherSide.point.trim().length < 30 || typeof b.otherSide.serious !== "boolean"))
+    return "briefing.otherSide is required: {point, serious}, the strongest point for a different ruling in one or two full sentences, and true if a careful scholar could decide the case by it, false if not";
   return null;
 }
 
@@ -229,7 +234,7 @@ export async function evaluateDraft(db: D1Database, { asset, catalog }: DraftCon
   const answered: Record<string, Answer> = { ...b.answers };
   for (const r of b.rewards ?? []) Object.assign(answered, r.answers);
   if (b.feature) Object.assign(answered, b.feature.answers);
-  const briefingIssue = briefingProblem(b.briefing);
+  const briefingIssue = briefingProblem(b.briefing, asking);
   if (briefingIssue) throw new Refused(briefingIssue);
   // The review must be about the token it is filed under.
   if (!namesToken(asset, [b.briefing!.project, b.briefing!.token, b.briefing!.reasoning, ...(b.briefing!.findings ?? []), b.publicFields.what, b.evidence?.["ZERO-1"]?.evidence]))
@@ -285,7 +290,8 @@ export function storeDraft(db: D1Database, { catalog, reviewType, supersedes }: 
       JSON.stringify({ project: b.briefing!.project!.trim(), token: b.briefing!.token!.trim(),
         findings: b.briefing!.findings!.filter((f) => typeof f === "string" && f.trim()).map((f) => f.trim()),
         uncertain: (b.briefing!.uncertain ?? []).filter((f) => typeof f === "string" && f.trim()).map((f) => f.trim()),
-        reasoning: b.briefing!.reasoning!.trim() })),
+        reasoning: b.briefing!.reasoning!.trim(),
+        ...(b.briefing!.otherSide?.point ? { otherSide: { point: b.briefing!.otherSide.point.trim(), serious: b.briefing!.otherSide.serious === true } } : {}) })),
     ...Object.entries(allAnswers).map(([checkId, answer]) => {
       const ev = b.evidence?.[checkId];
       return db.prepare("INSERT INTO ruling_checks (ruling_id, check_id, answer, evidence, source_url, accessed_at, question) VALUES (?, ?, ?, ?, ?, ?, ?)")

@@ -19,7 +19,7 @@ async function draft(assetId: string, over: Record<string, unknown> = {}) {
   const res = await post("/analyst/drafts", { assetId, section: "UTIL", confidence: "High", answers: ANSWERS,
     evidence: Object.fromEntries(Object.keys(ANSWERS).map((id) => [id, { evidence: `x ${id}`, sourceUrl: url(id), accessedAt: "2026-12-19" }])),
     briefing: { project: "The project runs a cloud storage service that people pay for.", token: `${assetId} pays for storage on the network.`,
-      findings: ["The token pays for storage.", "No interest is attached to it."], uncertain: [], reasoning: "No check found a concern, so the table's last line gives Halal." },
+      findings: ["The token pays for storage.", "No interest is attached to it."], uncertain: [], otherSide: { point: "The project could change its terms later, which would then call for another ruling.", serious: false }, reasoning: "No check found a concern, so the table's last line gives Halal." },
     networks: [{ network: "Ethereum", address: "0x0000000000000000000000000000000000000001" }],
     publicFields: { what: "a storage token", why: "It pays for a real service.", how: "Use it in permissible activities." }, ...over });
   expect(res.status).toBe(201);
@@ -88,7 +88,7 @@ describe("a return by the Checker", () => {
     expect(re.note).toContain('"Use the UTIL table"');
     const cites = { evidence: Object.fromEntries(Object.keys(ANSWERS).map((id) => [id, { evidence: "x", sourceUrl: id === "ZERO-1" ? `scholar-answer:${re.questionId}` : url(id), accessedAt: "2026-12-19" }])) };
     const res = await post("/analyst/drafts", { assetId: "CK-2", section: "UTIL", confidence: "High", answers: ANSWERS, ...cites,
-      briefing: { project: "The project runs a cloud storage service that people pay for.", token: "CK-2 pays for storage on the network.", findings: ["One finding.", "Two findings."], reasoning: "No check found a concern in the whole table." },
+      briefing: { project: "The project runs a cloud storage service that people pay for.", token: "CK-2 pays for storage on the network.", otherSide: { point: "The project could change its terms later, which would then call for another ruling.", serious: false }, findings: ["One finding.", "Two findings."], reasoning: "No check found a concern in the whole table." },
       networks: [{ network: "Ethereum", address: "0x1" }], publicFields: { what: "a", why: "b", how: "c" } });
     expect(await error(res)).toMatch(/not an answered question/);
   });

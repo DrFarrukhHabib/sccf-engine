@@ -15,6 +15,7 @@ const SAMPLE_BRIEFING = {
   token: "USD Coin is the network's dollar coin; each coin is backed by cash and short-term reserves held by the issuer.",
   findings: ["The token pays its holders no interest.", "The issuer keeps the interest earned on its reserves."],
   uncertain: [],
+  otherSide: { point: "The project could change its terms later, which would then call for another ruling.", serious: false },
   reasoning: "No check in the stablecoin table found interest reaching holders, so the table's last line gives Halal with the spot-exchange condition.",
 };
 /** Sample drafts get a cited source for every answer, as the quality floor requires, and a briefing. */
@@ -214,6 +215,12 @@ describe("analyst door", () => {
     const none = await post("/analyst/drafts", { ...usdcDraft, briefing: null });
     expect(none.status).toBe(422);
     expect(((await none.json()) as any).error).toMatch(/briefing/);
+    // The strongest point the other way is required, with whether it is serious.
+    for (const otherSide of [undefined, { point: "None.", serious: false }, { point: SAMPLE_BRIEFING.otherSide.point }]) {
+      const res = await post("/analyst/drafts", { ...usdcDraft, briefing: { ...SAMPLE_BRIEFING, otherSide } });
+      expect(res.status).toBe(422);
+      expect(((await res.json()) as any).error).toMatch(/otherSide/);
+    }
     const thin = await post("/analyst/drafts", { ...usdcDraft, briefing: { ...SAMPLE_BRIEFING, findings: ["Only one."] } });
     expect(thin.status).toBe(422);
     const ok = await post("/analyst/drafts", usdcDraft);

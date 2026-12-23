@@ -36,7 +36,7 @@ Work one item at a time, to the end, before opening the next. For a draft:
 2. **Sources.** Open every page that supports the deciding check, every `yes`, and every `no` that a wrong fact would turn into a different result; at least two pages in all. Read the page itself (WebFetch or curl), not a search snippet. Does it say what the evidence claims? Is it current? A `scholar-answer:` source is the Scholar's own decision: do not question it.
 3. **Missing facts.** Make one or two searches of your own for what would change the result: interest or lending income reaching holders, gambling, a proven and current fraud finding, a migration, rebrand or shutdown. Report only what a page you opened shows.
 4. **Answers fit the questions.** Each answer answers the question as worded, and a fact that was not found is marked `not_found`, not `no`.
-5. **Consistency.** The briefing, the public text and the result agree with each other and with the answers. If the result differs from `publishedRuling`, the briefing explains what changed.
+5. **Consistency.** The briefing, the public text and the result agree with each other and with the answers. If the result differs from `publishedRuling`, the briefing explains what changed. `briefing.otherSide` gives a real point for a different ruling, supported by a source or by the rulebook. If you found a stronger one, or a point marked not serious could change the ruling, use `attention` and say it in your summary.
 6. **The Scholar's instruction.** If `scholarInstruction` is set, the draft follows it.
 
 ## A question

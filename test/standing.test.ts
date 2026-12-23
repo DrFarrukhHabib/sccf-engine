@@ -14,7 +14,7 @@ const BRIEF = {
   project: "The project runs a cloud storage service that people pay for with its token.",
   token: "The token is used to pay for storage on the network; holders receive nothing else.",
   findings: ["The token pays for a real storage service.", "No interest or gambling product is attached to it."],
-  uncertain: [], reasoning: "No check in the utility table found a concern, so the table's last line gives Halal.",
+  uncertain: [], otherSide: { point: "The project could change its terms later, which would then call for another ruling.", serious: false }, reasoning: "No check in the utility table found a concern, so the table's last line gives Halal.",
 };
 async function draft(assetId: string, over: Record<string, unknown> = {}) {
   const answers = (over.answers as Record<string, string>) ?? UNCHANGED;
