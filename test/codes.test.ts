@@ -12,7 +12,7 @@ const BRIEF = {
   project: "The project offers a basket token that holds several large digital assets in fixed proportions.",
   token: "The token represents a share of the basket; its value follows the assets held in the basket.",
   findings: ["Every component of the basket is a chain coin.", "The basket holds the components themselves."],
-  uncertain: [], reasoning: "No component is Haram or Doubtful, so the table's last line gives Halal with the components' code.",
+  uncertain: [], otherSide: { point: "The project could change its terms later, which would then call for another ruling.", serious: false }, reasoning: "No component is Haram or Doubtful, so the table's last line gives Halal with the components' code.",
 };
 const indexDraft = (codes: unknown) => {
   const answers = { ...ZERO_OK, "INDEX-1": "no", "INDEX-2": "no", "INDEX-3": "no", "INDEX-OUT": "no" };

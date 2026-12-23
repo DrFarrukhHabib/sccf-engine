@@ -407,7 +407,7 @@ const InShort = ({ r, checks, decidingText }: { r: Row; checks: Row[]; decidingT
 
 /** The AI Analyst's plain-language report for the Scholar. */
 const Briefing = ({ json, status }: { json: string | null; status?: string | null }) => {
-  let b: { project?: string; token?: string; findings?: string[]; uncertain?: string[]; reasoning?: string } | null = null;
+  let b: { project?: string; token?: string; findings?: string[]; uncertain?: string[]; reasoning?: string; otherSide?: { point?: string; serious?: boolean } } | null = null;
   try { b = json ? JSON.parse(json) : null; } catch { b = null; }
   if (!b) return <p class="empty">This draft was written before briefings were required. Read the answers below, or return it with a note to get a briefing.</p>;
   return (
@@ -417,6 +417,12 @@ const Briefing = ({ json, status }: { json: string | null; status?: string | nul
       <h3>What matters for the ruling</h3><ul>{(b.findings ?? []).map((f) => <li><RichText text={f} /></li>)}</ul>
       {(b.uncertain ?? []).length > 0 && <><h3>What could not be confirmed</h3><ul class="unsure">{(b.uncertain ?? []).map((f) => <li><RichText text={f} /></li>)}</ul></>}
       <div class="why"><h3>{status ? `Why ${status}` : "Why this result"}</h3><p><RichText text={b.reasoning} /></p></div>
+      {b.otherSide?.point && (
+        <div class={`other${b.otherSide.serious ? " serious" : ""}`}>
+          <h3>The strongest point the other way <span class="tag">{b.otherSide.serious ? "Needs your judgment" : "Clear case"}</span></h3>
+          <p><RichText text={b.otherSide.point} /></p>
+        </div>
+      )}
     </div>
   );
 };

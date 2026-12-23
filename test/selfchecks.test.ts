@@ -36,7 +36,7 @@ describe("a review filed under the wrong token is refused", () => {
     assetId, section: "UTIL", confidence: "High", answers: { "ZERO-1": "yes", "ZERO-2": "no", "ZERO-3": "no", "ZERO-4": "no", "UTIL-1": "no", "UTIL-2": "no", "UTIL-OUT": "no" },
     evidence: Object.fromEntries([...Object.keys(answers), "UTIL-1", "UTIL-2", "UTIL-OUT"].map((id) => [id, { evidence: "The official site.", sourceUrl: `https://example.org/${id}`, accessedAt: "2026-12-19" }])),
     briefing: { project: "Titan's Tap is a tapping game played inside a messaging app.", token: "Its token pays for items and upgrades inside the game.",
-      findings: ["The token buys items in the game.", "No wagering is offered to players."], uncertain: [], reasoning: "No check found a concern, so the last line of the table gives Halal." },
+      findings: ["The token buys items in the game.", "No wagering is offered to players."], uncertain: [], otherSide: { point: "The project could change its terms later, which would then call for another ruling.", serious: false }, reasoning: "No check found a concern, so the last line of the table gives Halal." },
     networks: [{ network: "Solana", address: "ecc8k" }],
     publicFields: { what: "a token for a tapping game", why: "It pays for items in the game.", how: "Use it inside the game." },
   });

@@ -43,10 +43,11 @@ const PUBLISHED = (col: string) => `(SELECT p.${col} FROM rulings p JOIN signatu
 const PUBLISHED_COLS = `${PUBLISHED("status")} AS pub_status, ${PUBLISHED("code")} AS pub_code`;
 /**
  * Drafts the Scholar may approve in one click: same status and code as the old system, High confidence, not marked
- * for the Scholar by the engine, no open question, no answer waiting, no published ruling that says
+ * for the Scholar by the engine or as a judgment call by the AI Analyst, no open question, no answer waiting, no published ruling that says
  * otherwise, and passed by the Checker.
  */
 const MATCHING = `${OPEN} AND r.confidence = 'High' AND a.old_status = r.status AND a.old_code = r.code AND r.send_to_scholar = 0 AND ${UNANSWERED} = 0
+  AND COALESCE(CASE WHEN json_valid(r.briefing) THEN json_extract(r.briefing, '$.otherSide.serious') END, 0) = 0
   AND NOT EXISTS (SELECT 1 FROM questions q WHERE ${PENDING_WHERE})
   AND EXISTS (SELECT 1 FROM draft_checks d WHERE d.ruling_id = r.id AND d.verdict = 'passed')
   AND COALESCE(${PUBLISHED("status")}, r.status) = r.status AND COALESCE(${PUBLISHED("code")}, r.code) = r.code`;

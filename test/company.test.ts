@@ -17,7 +17,7 @@ const BRIEF = {
   project: "A regulated issuer offers tokens that each represent one share it holds for the holder.",
   token: "Each EXMx token is a claim to one share held in custody for the holder; it pays the dividends through.",
   findings: ["The custodian holds the shares in the holder's name.", "The company itself is a technology business."],
-  uncertain: [], reasoning: "No check in the tokenized share table found a concern, so the result is Check the company.",
+  uncertain: [], otherSide: { point: "The project could change its terms later, which would then call for another ruling.", serious: false }, reasoning: "No check in the tokenized share table found a concern, so the result is Check the company.",
 };
 const ANSWERS = { ...ZERO_OK, "STOCK-1": "no", "STOCK-2": "no", "STOCK-3": "no", "STOCK-4A": "no", "STOCK-OUT": "no" };
 const draft = (over: Record<string, unknown> = {}) => post("/analyst/drafts", {

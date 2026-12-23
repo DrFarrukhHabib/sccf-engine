@@ -512,6 +512,7 @@ describe("the token page reads like a report", () => {
       findings: ["A US regulator found in 2021 that the issuer made misleading statements about its reserves.", "The matter was settled the same year."],
       uncertain: ["Whether any new finding has been made since."],
       reasoning: "The fraud check counts a regulator's finding, so the table gives Doubtful for proven fraud.",
+      otherSide: { point: "The matter was settled, which could suggest Halal.", serious: true },
     });
     await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, class, confidence, review_type, deciding_check, created_at, briefing)
       VALUES ('BR-9', 'SCCF-0970', '1.0', 'Doubtful', 'D5', 'FIAT', 'Medium', 'Re-review', 'FIAT-4', '2026-12-04', ?)`).bind(briefing).run();
@@ -529,6 +530,8 @@ describe("the token page reads like a report", () => {
     expect(html).toContain("The facts are fairly certain");
     expect(html).toContain("<li>The matter was settled the same year.</li>");
     expect(html).toContain("What could not be confirmed");
+    expect(html).toContain("The matter was settled, which could suggest Halal.");
+    expect(html).toContain("Needs your judgment");
   });
 
   it("an older draft without a briefing says so", async () => {
@@ -1070,5 +1073,18 @@ describe("Tokens, the token's record and System", () => {
     expect(res.headers.get("Location")).toBe("/desk/system");
     const html = await (await desk("/desk/system")).text();
     for (const t of ["AI Analyst", "Checker", "Nightly job", "Backup", "Check now", "Send a test email", "API keys"]) expect(html).toContain(t);
+  });
+});
+
+describe("a draft that needs the Scholar's judgment", () => {
+  it("is never part of the one-press group approval", async () => {
+    for (const [id, serious] of [["OS-1", false], ["OS-2", true]] as const) {
+      await db.prepare("INSERT INTO assets (id, name, ticker, class, old_status, old_code) VALUES (?, ?, ?, 'UTIL', 'Halal', 'H1')").bind(id, `Other ${id}`, id).run();
+      await db.prepare(`INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, created_at, briefing) VALUES (?, ?, '1.0', 'Halal', 'H1', 'High', 'First', '2026-12-23', ?)`)
+        .bind(`R-${id}`, id, JSON.stringify({ otherSide: { point: "x", serious } })).run();
+    }
+    expect((await desk("/desk/approve-matching", form({ back: "/desk/inbox" }))).status).toBe(303);
+    expect(await isPublic(db, "R-OS-1")).toBe(true);
+    expect(await isPublic(db, "R-OS-2")).toBe(false);
   });
 });

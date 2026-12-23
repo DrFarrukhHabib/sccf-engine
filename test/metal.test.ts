@@ -18,7 +18,7 @@ const draft = (over: Record<string, unknown> = {}) => app.request("/analyst/draf
     project: "A regulated trust company issues tokens for gold bars it holds in a vault.",
     token: "Each token is ownership of one troy ounce in identified bars held for the holders.",
     findings: ["The bars are allocated and listed by serial number.", "The gold is not lent or leased to anyone."],
-    uncertain: [], reasoning: "The holder owns identified metal and nothing is lent, so the token is permissible.",
+    uncertain: [], otherSide: { point: "The project could change its terms later, which would then call for another ruling.", serious: false }, reasoning: "The holder owns identified metal and nothing is lent, so the token is permissible.",
   },
   evidence: Object.fromEntries(Object.keys(ANSWERS).map((id) => [id, { evidence: `x ${id}`, sourceUrl: `https://example.org/${id}`, accessedAt: "2026-12-18" }])),
   networks: [{ network: "Ethereum", address: "0x0000000000000000000000000000000000000d01" }],
