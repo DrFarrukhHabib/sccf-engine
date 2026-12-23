@@ -618,8 +618,17 @@ describe("a token approved after a return note", () => {
       env.DB.prepare("INSERT INTO events (asset_id, ruling_id, type, at, detail) VALUES ('SET-1', 'SET-a', 'Return', '2026-12-22T00:45:00Z', 'By the Checker')"),
     ]);
     const queue = async () => ((await (await app.request("/analyst/queue", { headers: { Authorization: "Bearer test-analyst-key" } }, env)).json()) as any).redrafts.map((r: any) => r.assetId);
+    // The note reaches the AI Analyst through both lists, so both must let go of it.
+    const answers = async () => ((await (await app.request("/analyst/answers", { headers: { Authorization: "Bearer test-analyst-key" } }, env)).json()) as any).map((q: any) => q.asset_id);
+    const stage = async () => (await (await import("../src/tokens")).tokenList(env.DB, "SET-1"))[0].stage;
     expect(await queue()).toContain("SET-1");
+    expect(await answers()).toContain("SET-1");
     await approve(env.DB, "SET-b", "Shariah Scholar");
     expect(await queue()).not.toContain("SET-1");
+    expect(await answers()).not.toContain("SET-1");
+    expect(await stage()).toBe("published");
+    // An answer he gives after the approval still reaches the AI Analyst.
+    await env.DB.prepare("INSERT INTO questions (id, asset_id, question, answer, answered_at) VALUES ('SET-later', 'SET-1', 'Reopened by the Scholar: redraft', 'Look again', '2099-01-01T00:00:00Z')").run();
+    expect(await answers()).toContain("SET-1");
   });
 });

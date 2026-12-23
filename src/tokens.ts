@@ -4,7 +4,7 @@
  */
 import { WAITING_DRAFT } from "./review/approve";
 import { CHECKER_RETURN } from "./review/checker";
-import { REDRAFTS_SQL } from "./routes/analyst";
+import { REDRAFTS_SQL, SETTLED } from "./routes/analyst";
 import { DETAIL_FIELDS } from "./details";
 
 export type Stage = "you" | "checker" | "analyst" | "published" | "none";
@@ -32,7 +32,7 @@ export async function tokenList(db: D1Database, onlyId?: string): Promise<TokenR
     db.prepare(`SELECT r.id, r.asset_id, EXISTS (SELECT 1 FROM draft_checks d WHERE d.ruling_id = r.id) AS tested,
       EXISTS (SELECT 1 FROM questions q WHERE q.answer IS NOT NULL AND q.applied = 0 AND (q.ruling_id = r.id OR (q.ruling_id IS NULL AND q.asset_id = r.asset_id)) AND q.answered_at > r.created_at) AS outdated
       FROM rulings r WHERE ${WAITING_DRAFT} ORDER BY r.created_at`),
-    db.prepare("SELECT DISTINCT asset_id FROM questions WHERE answer IS NOT NULL AND applied = 0 AND asset_id IS NOT NULL"),
+    db.prepare(`SELECT DISTINCT q.asset_id FROM questions q WHERE q.answer IS NOT NULL AND q.applied = 0 AND q.asset_id IS NOT NULL AND NOT ${SETTLED}`),
     db.prepare("SELECT DISTINCT asset_id FROM rulings"),
     db.prepare(REDRAFTS_SQL),
   ])).map((r) => r.results);

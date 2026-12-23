@@ -81,6 +81,13 @@ const seen = (db: D1Database, read: boolean) => {
 };
 
 /**
+ * A note or answer (alias q) is settled once the Scholar approves a ruling of the token after it: nothing is left to redraft.
+ * MindWaveDAO, 22 Dec 2026: returned by the Checker at 04:45, then approved by him, then redrafted because /answers still listed the note.
+ */
+export const SETTLED = `EXISTS (SELECT 1 FROM rulings sr JOIN signatures ss ON ss.ruling_id = sr.id AND ss.role = 'approved'
+      WHERE sr.asset_id = q.asset_id AND ss.at > q.answered_at)`;
+
+/**
  * Tokens the Scholar returned or reopened, or the Checker returned, that still have no newer draft. They stay on this list until a new
  * draft arrives, even if the answer was marked applied without one.
  */
@@ -90,9 +97,7 @@ export const REDRAFTS_SQL = `SELECT q.id AS questionId, q.asset_id AS assetId, a
   WHERE q.answer IS NOT NULL AND (q.question LIKE 'Returned by the Scholar%' OR q.question LIKE 'Reopened by the Scholar%' OR q.question LIKE 'Returned by the Checker%')
     AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.asset_id = q.asset_id AND n.created_at > q.answered_at)
     AND NOT EXISTS (SELECT 1 FROM questions w WHERE w.asset_id = q.asset_id AND w.answer IS NULL) -- already asked about
-    -- Settled: the Scholar approved a ruling of the token after the note (MindWaveDAO, 22 Dec 2026: returned by the
-    -- Checker at 04:45, then approved by him).
-    AND NOT EXISTS (SELECT 1 FROM rulings n JOIN signatures s ON s.ruling_id = n.id AND s.role = 'approved' WHERE n.asset_id = q.asset_id AND s.at > q.answered_at)
+    AND NOT ${SETTLED}
   ORDER BY q.answered_at`;
 
 analyst.get("/queue", async (c) => {
@@ -337,7 +342,7 @@ analyst.get("/answers", async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT q.id, q.asset_id, a.name, a.ticker, q.ruling_id, q.question, q.context, q.answer, q.answered_at,
        (SELECT r.id FROM rulings r WHERE r.asset_id = q.asset_id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latestRulingId
-     FROM questions q LEFT JOIN assets a ON a.id = q.asset_id WHERE q.answer IS NOT NULL AND q.applied = 0 ORDER BY q.answered_at`,
+     FROM questions q LEFT JOIN assets a ON a.id = q.asset_id WHERE q.answer IS NOT NULL AND q.applied = 0 AND NOT ${SETTLED} ORDER BY q.answered_at`,
   ).all();
   return c.json(results);
 });

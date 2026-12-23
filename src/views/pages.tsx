@@ -204,7 +204,7 @@ const WavePanel = ({ progress, fastLane, asked, back = "/desk/queue" }: { progre
         </div>
         <div class="legend">
           <span data-approved={String(progress.approved)}><i class="dot b-ok"></i><b>{progress.approved}</b> approved</span>
-          <span data-drafted={String(progress.drafted)}><i class="dot b-dr"></i><b>{progress.drafted}</b> drafted, waiting for you</span>
+          <span data-drafted={String(progress.drafted)}><i class="dot b-dr"></i><b>{progress.drafted}</b> drafted, not published yet</span>
           <span data-togo={String(progress.toGo)}><i class="dot b-to"></i><b>{progress.toGo}</b> to go</span>
           <span><b>{fastLane}</b> on the fast track (7 nights in the top 100)</span>
         </div>
