@@ -520,10 +520,15 @@ describe("the token page reads like a report", () => {
     expect(html).toMatch(/Doubtful \(D5: proven fraud, manipulation or deception\)/);
     expect(html).toContain("because the AI Analyst answered");
     expect(html).toContain("AI Analyst&#39;s briefing");
-    expect(html).toContain("About the project");
+    expect(html).toContain("What it is");
+    // The report comes first; the exact rule and the engine's account are folded below it.
+    const at = (t: string) => html.indexOf(t);
+    expect(at("Why Doubtful")).toBeGreaterThan(0);
+    expect(at("Why Doubtful")).toBeLessThan(at("The exact rule, and how the engine applied it"));
+    expect(at("The exact rule, and how the engine applied it")).toBeLessThan(at("In short"));
+    expect(html).toContain("The facts are fairly certain");
     expect(html).toContain("<li>The matter was settled the same year.</li>");
-    expect(html).toContain("What remains uncertain");
-    expect(html).toContain("Why this result");
+    expect(html).toContain("What could not be confirmed");
   });
 
   it("an older draft without a briefing says so", async () => {

@@ -88,17 +88,23 @@ export interface Rule { checkId?: string; wording?: string; explanation?: string
 const CODE = /\b(H[12]|D[1-5]|R[1-57]|S1)\b/g;
 
 /** The rulebook beside the decision: the rule in plain words, its exact wording, and what each result named here means. */
-export const RuleBox = ({ rule, mentions }: { rule?: Rule | null; mentions: (string | null | undefined)[] }) => {
+export const RuleBox = ({ rule, mentions, open = false }: { rule?: Rule | null; mentions: (string | null | undefined)[]; open?: boolean }) => {
   const codes = [...new Set(mentions.flatMap((m) => String(m ?? "").match(CODE) ?? []))].filter((c) => CODE_BY_ID[c]);
   const key = rule?.checkId?.split("-")[0];
   if (!rule?.wording && codes.length === 0) return null;
+  const exact = (
+    <>
+      {rule?.wording && <p>The rulebook asks: <q>{rule.wording}</q></p>}
+      {codes.length > 0 && <ul>{codes.map((c) => <li><Status status={CODE_BY_ID[c].status} code={c} /> <b>{CODE_BY_ID[c].name}.</b> {CODE_BY_ID[c].when}</li>)}</ul>}
+      {key && SECTIONS[key] && <p><a class="src" href={`/desk/rulebook#table-${key}`} target="_blank">Rulebook: {SECTIONS[key].name}</a></p>}
+    </>
+  );
+  // The rule in plain words comes first; its exact wording and the meaning of the codes are one click away.
   return (
     <div class="rulebox">
       <p class="lbl">What your rulebook says</p>
       {rule?.explanation && <p>{rule.explanation}</p>}
-      {rule?.wording && <p>The rulebook asks: <q>{rule.wording}</q></p>}
-      {codes.length > 0 && <ul>{codes.map((c) => <li><Status status={CODE_BY_ID[c].status} code={c} /> <b>{CODE_BY_ID[c].name}.</b> {CODE_BY_ID[c].when}</li>)}</ul>}
-      {key && SECTIONS[key] && <p><a class="src" href={`/desk/rulebook#table-${key}`} target="_blank">Rulebook: {SECTIONS[key].name}</a></p>}
+      {open || !rule?.explanation ? exact : <details><summary>The exact wording</summary>{exact}</details>}
     </div>
   );
 };

@@ -406,20 +406,32 @@ const InShort = ({ r, checks, decidingText }: { r: Row; checks: Row[]; decidingT
 };
 
 /** The AI Analyst's plain-language report for the Scholar. */
-const Briefing = ({ json }: { json: string | null }) => {
+const Briefing = ({ json, status }: { json: string | null; status?: string | null }) => {
   let b: { project?: string; token?: string; findings?: string[]; uncertain?: string[]; reasoning?: string } | null = null;
   try { b = json ? JSON.parse(json) : null; } catch { b = null; }
   if (!b) return <p class="empty">This draft was written before briefings were required. Read the answers below, or return it with a note to get a briefing.</p>;
   return (
     <div class="briefing">
-      <h3>About the project</h3><p><RichText text={b.project} /></p>
-      <h3>About the token</h3><p><RichText text={b.token} /></p>
-      <h3>What the AI Analyst found</h3><ul>{(b.findings ?? []).map((f) => <li><RichText text={f} /></li>)}</ul>
-      {(b.uncertain ?? []).length > 0 && <><h3>What remains uncertain</h3><ul>{(b.uncertain ?? []).map((f) => <li><RichText text={f} /></li>)}</ul></>}
-      <h3>Why this result</h3><p><RichText text={b.reasoning} /></p>
+      <h3>What it is</h3><p><RichText text={b.project} /></p>
+      <h3>What the token gives its holder</h3><p><RichText text={b.token} /></p>
+      <h3>What matters for the ruling</h3><ul>{(b.findings ?? []).map((f) => <li><RichText text={f} /></li>)}</ul>
+      {(b.uncertain ?? []).length > 0 && <><h3>What could not be confirmed</h3><ul class="unsure">{(b.uncertain ?? []).map((f) => <li><RichText text={f} /></li>)}</ul></>}
+      <div class="why"><h3>{status ? `Why ${status}` : "Why this result"}</h3><p><RichText text={b.reasoning} /></p></div>
     </div>
   );
 };
+
+/** The rule's exact wording and the engine's own account of the result: for reference, folded, never in the way of the decision. */
+const HowReached = ({ r, checks, decidingText }: { r: Row; checks: Row[]; decidingText: string | null }) => (
+  <details class="ib-more"><summary>The exact rule, and how the engine applied it</summary>
+    <InShort r={r} checks={checks} decidingText={decidingText} />
+    <RuleBox open rule={decidingText ? { checkId: r.deciding_check, wording: decidingText } : null} mentions={[r.code, r.pub_code]} />
+  </details>
+);
+
+/** Said only when the facts are less than certain; a High confidence needs no words. */
+const Certainty = ({ r }: { r: Row }) => r.confidence && r.confidence !== "High"
+  ? <p class="flag certainty">{r.confidence === "Low" ? "The facts are weak" : "The facts are fairly certain"}: {CONFIDENCE_WHY[r.confidence]}.</p> : null;
 
 const ANSWER_LABEL: Record<string, string> = { yes: "Yes", no: "No", not_found: "Not found" };
 
@@ -455,7 +467,7 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
         <div><span class="muted">New draft</span><br /><Status status={r.status} code={r.code} big /></div>
         <div style="margin-left:auto"><Comparison r={r} /></div>
       </div>
-      <InShort r={r} checks={checks} decidingText={decidingText} />
+      <Certainty r={r} />
       <p class="meta">
         {r.earlier_status && <>Earlier published: {r.earlier_status} · </>}
         {previous && <>{previousPublished ? "Published ruling" : "Earlier ruling"}: <Status status={previous.status} code={previous.code} /> · </>}
@@ -465,8 +477,8 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
     </Section>
 
     <Section cls="s-brief" title="AI Analyst's briefing" hint="A plain-language report from the AI Analyst, to help you decide. It is never shown to users.">
-      <Briefing json={r.briefing ?? null} />
-      <RuleBox rule={decidingText ? { checkId: r.deciding_check, wording: decidingText } : null} mentions={[r.code, r.pub_code]} />
+      <Briefing json={r.briefing ?? null} status={r.status} />
+      <HowReached r={r} checks={checks} decidingText={decidingText} />
       <CheckYourself places={checks.map((c) => ({ url: c.source_url, lookFor: c.evidence ?? undefined }))} coingeckoId={r.coingecko_id} />
     </Section>
 
@@ -1160,12 +1172,12 @@ const DraftDecision = ({ d }: { d: InboxDraft }) => {
         <span class="arrow" aria-hidden="true">→</span>
         <div><span class="muted">New ruling</span><Status status={r.status} code={r.code} big /></div>
       </div>
-      <InShort r={r} checks={checks} decidingText={decidingText} />
-      <RuleBox rule={decidingText ? { checkId: r.deciding_check, wording: decidingText } : null} mentions={[r.code, r.pub_code]} />
-      <PublicText status={r.status} t={publicText} />
+      <Briefing json={r.briefing ?? null} status={r.status} />
+      <Certainty r={r} />
       <div class="ib-panel"><CheckDetails r={r} /></div>
       <CheckYourself places={checks.map((c) => ({ url: c.source_url, lookFor: c.evidence ?? undefined }))} coingeckoId={r.coingecko_id} />
-      <details class="ib-more"><summary>The AI Analyst's full briefing</summary><Briefing json={r.briefing ?? null} /></details>
+      <PublicText status={r.status} t={publicText} />
+      <HowReached r={r} checks={checks} decidingText={decidingText} />
       <DraftActions r={r} back="/desk/inbox" />
     </>
   );
