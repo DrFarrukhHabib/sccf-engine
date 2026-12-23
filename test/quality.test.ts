@@ -160,8 +160,8 @@ describe("the Scholar's decisions", () => {
     await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES ('ONE-new', ?, '1.0', 'Doubtful', 'D1', '2026-12-30T00:00:00Z')").bind(assetId).run();
     let v = await qualityView(db);
     expect(v.open.some((f) => f.key === at.key)).toBe(false);
-    expect(v.handled.find((f) => f.key === at.key)!.why).toMatch(/decide it there/);
-    await expect(reopen(db, rulingId, "Change it", false)).rejects.toThrow(/already waiting on To do/);
+    expect(v.handled.find((f) => f.key === at.key)!.why).toMatch(/decide it in the Inbox/);
+    await expect(reopen(db, rulingId, "Change it", false)).rejects.toThrow(/already waiting/);
     await db.prepare("INSERT INTO signatures (ruling_id, role, by_whom, at) VALUES ('ONE-new', 'approved', 'Shariah Scholar', '2026-12-30T01:00:00Z')").run();
     v = await qualityView(db); // no new run yet
     expect([...v.open, ...v.handled].some((f) => f.key === at.key)).toBe(false);

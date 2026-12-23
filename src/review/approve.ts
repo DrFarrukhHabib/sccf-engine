@@ -140,7 +140,7 @@ export async function reopen(db: D1Database, rulingId: string, note: string, wit
   if (!(await isPublic(db, r.id))) throw new Refused(`Ruling ${r.id} is not published, so it cannot be reopened`);
   // Reopening now would put a second instruction against a draft that already answers the first.
   if (await db.prepare(`SELECT 1 FROM rulings r WHERE r.asset_id = ? AND r.id != ? AND ${WAITING_DRAFT} LIMIT 1`).bind(r.asset_id, r.id).first())
-    throw new Refused("A new draft of this token is already waiting on To do. Decide it there: approve it, or return it with your note.");
+    throw new Refused("A new draft of this token is already waiting. Decide it in the Inbox: approve it, or return it with your note.");
   await assertNotAsked(db, r.asset_id);
   const at = now();
   await db.batch([

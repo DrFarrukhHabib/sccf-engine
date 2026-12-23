@@ -1,7 +1,7 @@
 # Monitoring
 
 The engine checks itself every day at 08:47 Dubai (04:47 UTC), 90 minutes after the nightly job, and shows the
-result at the top of the desk's **To do** tab. **Check now** reruns the checks at any time (it never sends an alert).
+result at the top of the desk's **System** tab. **Check now** reruns the checks at any time (it never sends an alert).
 Code: `src/health.ts`, `src/usage.ts`. Results are stored in `job_runs` (job `health`, newest 90 kept).
 
 | Check | Green | Amber | Red |

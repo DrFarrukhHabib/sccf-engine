@@ -180,10 +180,10 @@ export async function checkerCheck(db: D1Database, now: Date): Promise<Check> {
 export async function dataCheck(db: D1Database, now: Date): Promise<Check> {
   const base = { id: "data", label: "Data check" };
   const { q, open } = await qualityView(db);
-  if (!q) return { ...base, level: "amber", reason: "Has not run yet. Open Approved → Data check and press “Check now”." };
+  if (!q) return { ...base, level: "amber", reason: "Has not run yet. Open System → Data check and press “Check now”." };
   if (hoursSince(q.at, now) > ON_TIME_HOURS) return { ...base, level: "amber", reason: `Last ran ${ago(q.at, now)}.` };
   const fix = open.filter((f) => CHECKS[f.check].level === "fix").length, look = open.length - fix;
-  if (fix) return { ...base, level: "amber", reason: `${fix} published ${fix === 1 ? "ruling or pair has" : "rulings or pairs have"} something wrong or missing. See Approved → Data check.` };
+  if (fix) return { ...base, level: "amber", reason: `${fix} published ${fix === 1 ? "ruling or pair has" : "rulings or pairs have"} something wrong or missing. See the Inbox.` };
   return { ...base, level: "green", reason: `${q.rulings} published rulings checked; nothing wrong or missing${look ? `, ${look} points to look at` : ""}.` };
 }
 
