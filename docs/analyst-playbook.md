@@ -62,7 +62,7 @@ The Scholar is an expert in Shariah, not in crypto, and the token is new to him.
   - `label`: the answer in plain words, as he would say it ("Only a side feature"), with no code.
   - `answers`: how this choice answers the check in doubt, for example `{"GAME-1": "no"}`. The engine cites his answer as the source.
   - `publicFields`: its own `why` and `how` (and `know` if needed), finished and ready for users. They must fit this result and no other.
-  - `reasoning`: two or three sentences on why the rulebook gives this result.
+  - `reasoning`: three to five sentences on why this answer leads to this ruling, in the style of the briefing's `reasoning` (step 8).
   - `codes`, `section`, `evidence`, `feature`, `company` or `metal` only where this answer differs from `draft`.
 
 Offer only answers a careful scholar could really choose, and never one the Scholar has already ruled out in an earlier answer on the token or in a standing decision. When a fact could not be found, one answer is usually "It cannot be known" (`not_found`). The engine derives each result itself and returns it: if one is not what you meant, the label and the answer disagree, so log a `Note` event and say it in your final summary. If nothing offered fits, he writes a note and you prepare the token again.
@@ -101,8 +101,11 @@ Re-reviews in `reReviews` come after the batch, up to 15 per run. The wave is fr
    - `project`: two to four sentences on what the project is, who runs it and what it does.
    - `token`: two to four sentences on what the token is and how it works for a holder: what it gives, where its value comes from, any rewards, staking or buybacks.
    - `findings`: three to six findings that bear on the ruling, one full sentence each, in plain words (not notes like "CFTC order 2021").
-   - `uncertain`: what you could not confirm, one sentence each (an empty list if nothing).
-   - `reasoning`: two or three sentences on how the table's questions lead to this result, naming the deciding question in plain words and saying what the rulebook says on it.
+   - `uncertain`: what you could not confirm, one sentence each, saying whether it could change the ruling (an empty list if nothing).
+   - `reasoning`: three to five sentences that explain the ruling itself to a scholar in natural prose. Start from the fact about this token that decides it, say which Shariah principle of the rulebook it touches and why, and end with the result. If something points the other way, say what it is and why it does not change the result. Do not describe the procedure: never write "the table asks", "the deciding question is", "leads to", a check id or a code.
+     Not: "The exchange table asks whether the platform presents itself as haram-focused, with haram business above half. Venus is a lending market, so the rulebook rules its token Haram for interest."
+     But: "Venus exists to lend and borrow at interest: depositors earn interest, borrowers pay it, and most of its income comes from it. XVS is the token that governs this business, and holders who lock it receive part of that income. The rulebook treats the token of a business built mainly on interest as Haram. XVS has no use apart from that business, so nothing takes it out of this rule."
+     Give only the grounds the rulebook gives: never add a Shariah argument of your own.
    The desk lists every answer's source page under "Check it yourself" with its evidence line, so write each evidence line as what he will see on that page, and where.
    Example: `"briefing": {"project": "…", "token": "…", "findings": ["…", "…"], "uncertain": [], "reasoning": "…"}`. The engine refuses a draft without it.
 9. **Company** (tokenized shares only). When the result is "Check the company" (STOCK, S1), also send `company`: `{name, stockTicker, exchange}` of the company behind the token, from the issuer's documents (for example `{"name": "Apple Inc.", "stockTicker": "AAPL", "exchange": "Nasdaq"}`). Users look the company up on a Shariah stock-screening service. The engine refuses such a draft without it.
