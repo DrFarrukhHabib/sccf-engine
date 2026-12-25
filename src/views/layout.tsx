@@ -111,6 +111,7 @@ details>summary.big-ghost::-webkit-details-marker{display:none}.ib-more{margin:1
 nav details.old{position:relative}nav details.old summary{list-style:none;cursor:pointer;color:var(--soft);padding:8px 12px;font-size:11pt}nav details.old summary::-webkit-details-marker{display:none}nav details.old div{position:absolute;right:0;top:44px;z-index:5;display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:14px;background:var(--card);border:1px solid var(--line-2)}
 .ib-many{margin:12px 0 0;padding:12px;border-radius:14px;border:1px solid var(--line-2)}.ib-many summary{cursor:pointer;font-weight:600}.ib-many button{width:100%;margin-top:8px}
 .ftiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:0 0 12px}.ftile{display:flex;align-items:center;gap:12px;text-align:left;padding:14px 16px;border-radius:18px;border:2px solid transparent;background:var(--card-2);color:var(--ink);font-weight:600;cursor:pointer}
+.ftiles.five{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.ftile.Total{background:var(--card);border-color:var(--line-2)}.ftile.Total.on{border-color:var(--brand)}.ftile.Total b{font-size:26pt}
 .ftile.Check{color:var(--check);background:var(--card-2)}.ftile b{display:block;font-size:22pt;line-height:1.05}.ftile .i{font-size:20pt;width:30px;text-align:center}.ftile.on{border-color:var(--brand)}.ftiles.small .ftile{padding:8px 14px}.ftiles.small .ftile b{display:inline;font-size:14pt;margin-right:8px}
 #lib-table td{vertical-align:middle}.tk-cols h2,.sys~h2{margin:0 0 12px}
 .tk{display:flex;align-items:center;gap:12px}.tk a{font-weight:700;color:var(--ink);text-decoration:none}.tk a:hover{text-decoration:underline}.tk small{display:block;color:var(--soft)}
@@ -306,7 +307,7 @@ function libRender(page) {
   var box = document.getElementById('lib-search'), q = box ? box.value.trim().toLowerCase() : '';
   var rows = Array.prototype.slice.call(table.tBodies[0].rows);
   var hits = rows.filter(function (tr) {
-    if (libFilter && tr.getAttribute('data-status') !== libFilter && tr.getAttribute('data-stage') !== libFilter) return false;
+    if (libFilter === 'screened' ? !tr.getAttribute('data-status') : libFilter && tr.getAttribute('data-status') !== libFilter && tr.getAttribute('data-stage') !== libFilter) return false;
     return !q || tr.cells[0].textContent.toLowerCase().indexOf(q) !== -1;
   });
   var pages = Math.max(1, Math.ceil(hits.length / size));

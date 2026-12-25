@@ -609,6 +609,10 @@ describe("the Rulebook and code tooltips", () => {
   it("the Tokens page counts Halal, Doubtful, Haram, Check the company and each stage, and every count is a filter", async () => {
     const html = await (await desk("/desk/tokens")).text();
     for (const f of ["Haram", "Check the company", "you", "checker", "analyst"]) expect(html).toContain(`data-filter="${f}"`);
+    // The total stands beside them and is their sum: tokens with a published result.
+    const n = (f: string) => Number(new RegExp(`data-filter="${f}"[^>]*>.*?<b>(\\d+)</b>`).exec(html)![1]);
+    expect(n("screened")).toBe(n("Halal") + n("Doubtful") + n("Haram") + n("Check the company"));
+    expect(n("screened")).toBeGreaterThan(0);
     expect(html).toMatch(/data-filter="Halal"/);
     expect(html).toMatch(/data-filter="Doubtful"/);
     expect(html).toMatch(/<tr data-status="(Halal|Doubtful|Haram)"/);
