@@ -36,6 +36,8 @@ export const PRIORITY_COPIES = [
   // Added 25 December 2026: the versions people trade; the protocol refuses LINK on both chains until they are decided.
   { label: "LINK on BNB Chain from the BNB Chain bridge (0xf8a0bf9cf54bb92f17374d9e9a321e6a111a51bd; not Chainlink's own contract 0x404460c6a5ede2d891e8297795264fde62adbb75)", originalTicker: "LINK", copyTicker: "LINK", kind: "bridged", chainIds: [56] },
   { label: "LINK on Polygon from the Polygon PoS bridge (0x53e0bca35ec356bd5dddfebbd1fc0fd03fabad39; not Chainlink's own contract 0xb0897686c545045afc77cf20ec7a532e3120e0f1)", originalTicker: "LINK", copyTicker: "LINK", kind: "bridged", chainIds: [137] },
+  // Added 25 December 2026: BitGo's older cross-chain version. BitGo is leaving LayerZero for Chainlink CCIP, so its exit must be checked.
+  { label: "WBTC on BNB Chain and Base, BitGo's LayerZero version (0x0555e30da8f98308edb960aa94c0db47230d2b9c on both; not WBTC's new own contract on BNB Chain, 0x39665e85a68a4d7328b8799135e2ff301a0ca86f). BitGo announced on 4 August 2026 that it is leaving LayerZero, and on the BOB network this version could no longer leave after 15 December 2026. Find out for each chain whether holders can still move or redeem it, and whether the WBTC locked behind it can be verified; if the two chains differ, submit them as two copies", originalTicker: "WBTC", copyTicker: "WBTC", kind: "bridged", chainIds: [8453, 56] },
 ] as const;
 export const HELD_BY = ["bridge contract", "issuer", "custodian"] as const;
 const TRI = ["yes", "no", "not_found"] as const;
