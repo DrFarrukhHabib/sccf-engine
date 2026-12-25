@@ -892,6 +892,15 @@ describe("Token details on the ruling page", () => {
   });
 });
 
+describe("the desk cannot be shown inside another website", () => {
+  it("says so on every answer, refused ones included", async () => {
+    for (const res of [await desk("/desk/inbox"), await desk("/desk/inbox", { jwt: null })]) {
+      expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+      expect(res.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'none'");
+    }
+  });
+});
+
 describe("the Checker on the desk", () => {
   it("shows its finding, and a draft with a problem is left out of one-click approval", async () => {
     await db.prepare("INSERT OR IGNORE INTO assets (id, name, ticker, class, old_status, old_code) VALUES ('SCCF-0998', 'Faulty Coin', 'FTY', 'NATIVE', 'Halal', 'H1')").run();

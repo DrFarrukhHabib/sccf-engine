@@ -48,8 +48,8 @@ is wrong; create a new token as in step 2 and replace the secret.
 
 Cloudflare's free plan can send email only from a domain on Cloudflare, and the engine has none (Scholar's choice of
 10 December 2026: use a Claude scheduled task instead). The public page `GET /health/status` gives the latest
-check's overall level, the level of the check before it, and each check's name and level: no reasons, since those
-can name tokens and internal errors (the desk shows them). The daily check turns red there when it has not run for
+check's overall level and the level of the check before it: no check names and no reasons, since those describe the
+inside of the engine (the desk shows them). The daily check turns red there when it has not run for
 50 hours, so the alert also covers the engine's own schedule stopping.
 
 The Claude scheduled task "Najm Screener – status alert" reads this page every day at 09:13 Dubai (26 minutes after

@@ -76,6 +76,15 @@ const OPEN_QUESTIONS = `SELECT q.id, q.asset_id, a.name AS asset_name, a.ticker 
 export function createDesk(opts: DeskOptions = {}) {
   const desk = new Hono<{ Bindings: Bindings; Variables: { scholar: string } }>();
 
+  // No other website may show the desk inside its own page, where a hidden button could be pressed by mistake.
+  desk.use("*", async (c, next) => {
+    await next();
+    c.header("X-Frame-Options", "DENY");
+    c.header("Content-Security-Policy", "frame-ancestors 'none'");
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("Referrer-Policy", "same-origin");
+  });
+
   desk.use("*", async (c, next) => {
     const cfg = (opts.config ?? envConfig)(c.env);
     const email = await verifyAccess(c.req.header("Cf-Access-Jwt-Assertion"), cfg, opts.keys ?? certsProvider(cfg.teamDomain));
