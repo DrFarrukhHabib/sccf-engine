@@ -162,7 +162,7 @@ describe("public status page", () => {
     let res = await app.request("/health/status", {}, env);
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
-    expect(await res.json()).toMatchObject({ level: "amber", checkedAt: null, previousLevel: null, checks: [{ check: "Daily check", level: "amber" }] });
+    expect(await res.json()).toEqual({ level: "amber", checkedAt: null, previousLevel: null });
 
     const red = await runHealth({ DB: db, BACKUPS: env.BACKUPS }, new Date());
     await saveHealth(db, red);
@@ -170,8 +170,8 @@ describe("public status page", () => {
     const body = await (await app.request("/health/status", {}, env)).json<any>();
     expect(body.level).toBe("green");
     expect(body.previousLevel).toBe("red");
-    expect(body.checks).toHaveLength(9);
-    expect(Object.keys(body.checks[0]).sort()).toEqual(["check", "level"]);
+    // Not the names of the checks: they describe the inside of the engine.
+    expect(Object.keys(body).sort()).toEqual(["checkedAt", "level", "previousLevel"]);
     expect(JSON.stringify(body)).not.toMatch(/reason|Last|hours|error/i);
 
     const late = asShown(red, new Date(Date.parse(red.checkedAt) + 51 * 3600_000));

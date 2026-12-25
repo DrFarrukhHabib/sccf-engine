@@ -78,7 +78,7 @@ Every endpoint returns rulings in this one shape, the same for every client. Sho
 | `approvedAt` | Date of the Scholar's approval; `null` while preliminary. |
 | `lastReviewed` | Date the research was done. |
 | `nextReview` | Scheduled re-review date (six months after approval). |
-| `updatedAt` | Moment this record took effect (approval time, or draft time if preliminary). |
+| `updatedAt` | Moment this record took effect: its approval, or, after a later ruling was withdrawn, the moment it came back into force (draft time if preliminary). |
 | `preliminary` | `true` only for unapproved drafts (preliminary keys only). Such records also carry `disclaimer`, which you must show. |
 | `lastApproved` | On a preliminary record: the status and date of the ruling still in force. |
 | `footer` | Required wording; show it under the ruling. |
@@ -114,24 +114,24 @@ The record never contains internal codes, rule numbers, research notes, trust ra
 All are `GET`. Errors return `{ "error": "…", "poweredBy": "Najm Screener" }`.
 
 ### `/rulings`
-All current rulings. Optional filters: `status` (one of the status values above, with `Haram` also matching `Haram: not an asset`) and `class`.
+All current rulings. Optional filters: `status` (one of the status values above, with `Haram` also matching `Haram: not an asset`) and `class` (in capitals or not).
 ```
 GET /v1/rulings?status=Halal
 → { "poweredBy": "Najm Screener", "count": 212, "rulings": [ …records… ] }
 ```
 
 ### `/assets/{assetId}`
-One token's current ruling. `404` if it has none published.
+One token's current ruling. `404` if it has none published; `known` in the answer is `true` when the token is registered but not yet rated, `false` when the `assetId` does not exist.
 ```
 GET /v1/assets/SCCF-0104
 → { "poweredBy": "Najm Screener", "ruling": { …record… } }
 ```
 
 ### `/assets/{assetId}/on/{YYYY-MM-DD}`
-The ruling that was in force on a date (approved rulings only). For audits and disputes.
+The ruling that was in force at the end of a day, UTC (approved rulings only). For audits and disputes. A future date is refused with `400`.
 
 ### `/lookup`
-Find a token the way your app knows it. Give exactly one of:
+Find a token the way your app knows it. Give exactly one of (two at once are refused with `400`):
 - `coingeckoId=usd-coin`
 - `cmcId=3408` (CoinMarketCap id)
 - `ticker=USDC` (may return several tokens)
@@ -141,7 +141,7 @@ Find a token the way your app knows it. Give exactly one of:
 GET /v1/lookup?network=Ethereum&address=0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48
 → { "poweredBy": "Najm Screener", "count": 1, "rulings": [ …record… ] }
 ```
-`count: 0` means the engine has no published ruling for that token yet.
+`count: 0` means there is no published ruling for that token yet. For `coingeckoId`, `cmcId` and `ticker` the answer also carries `known`: with `count: 0`, `true` means that the token is registered but not yet rated, `false` that the Screener does not have it.
 
 ### `/copies`
 Every copy decision in force, across all assets, each with its `originalAssetId`. For building a swap list.
@@ -205,7 +205,8 @@ The Screener gives Shariah rulings; it does not verify contract addresses. A swa
 | `400` | A parameter is missing or malformed; the error says which. |
 | `401` | Missing, wrong or revoked key. |
 | `404` | No published ruling for that token (or date). |
-| `429` | Daily limit reached. |
+| `429` | Daily limit reached. `Retry-After` gives the seconds until 00:00 UTC. |
+| `503` | The service is temporarily unavailable. Keep using your stored copy and try again later (`Retry-After` gives the seconds). Do not remove or change any status because of an error. |
 
 ## 7. Versioning
 

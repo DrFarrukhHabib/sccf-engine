@@ -246,8 +246,8 @@ export async function recentHealth(db: D1Database): Promise<Health[]> {
 }
 
 /**
- * The public status page (GET /health/status), read by the alert task. Only levels and check names: the reasons can
- * name tokens and internal errors, so they stay on the desk.
+ * The public status page (GET /health/status): the overall level only, for anyone who wants to know whether the
+ * service is well. The names of the checks and their reasons describe the inside of the engine, so they stay on the desk.
  */
 export function publicStatus(recent: Health[], now = new Date()) {
   const shown = asShown(recent[0] ?? null, now);
@@ -255,6 +255,5 @@ export function publicStatus(recent: Health[], now = new Date()) {
     level: shown.level,
     checkedAt: recent[0]?.checkedAt ?? null,
     previousLevel: recent[1]?.level ?? null,
-    checks: shown.checks.map((c) => ({ check: c.label, level: c.level })),
   };
 }

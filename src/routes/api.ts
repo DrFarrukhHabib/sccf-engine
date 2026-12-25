@@ -8,7 +8,7 @@ import { strictness, wrapLinks, type Link } from "../wraplinks";
 
 const POWERED_BY = "Najm Screener";
 const DISCLAIMER = "Preliminary: prepared with AI and not yet reviewed by a Shariah Scholar; it may contain errors.";
-const STATUSES = ["Halal", "Doubtful", "Haram", "Check the company"];
+const STATUSES = ["Halal", "Doubtful", "Haram", "Haram: not an asset", "Check the company"];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MOMENT = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z)?$/;
 /**
@@ -41,7 +41,11 @@ const DRAFTS = (only: string) => `
          ROW_NUMBER() OVER (PARTITION BY r.asset_id ORDER BY r.created_at DESC) AS rn
   FROM rulings r
   WHERE NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = r.id AND s.role IN ('approved', 'standing')) ${only}
-    AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')`;
+    AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')
+    AND NOT EXISTS (SELECT 1 FROM rulings n WHERE n.supersedes = r.id)`;
+/** When a later approved ruling of the token was withdrawn (as of ?1): the moment this earlier one came back into force. */
+const RESTORED = `(SELECT MAX(e.at) FROM events e JOIN signatures z ON z.ruling_id = e.ruling_id AND z.role IN ('approved', 'standing')
+  WHERE e.asset_id = x.asset_id AND e.type = 'Return' AND e.at <= ?1 AND e.ruling_id != x.id AND z.at > x.signed_at) AS restored_at`;
 const COLS = `x.id, x.asset_id, x.status, x.prepared_at, x.created_at, x.signed_at, a.name, a.ticker, a.class, a.coingecko_id, a.next_review,
   p.card_json, p.what, p.why, p.how, p.know, rc.name AS company_name, rc.stock_ticker AS company_ticker, rc.exchange AS company_exchange, rm.metal`;
 
@@ -50,6 +54,7 @@ interface Row {
   name: string; ticker: string; class: string; coingecko_id: string | null; next_review: string | null; card_json: string | null;
   what: string | null; why: string | null; how: string | null; know: string | null;
   company_name: string | null; company_ticker: string | null; company_exchange: string | null; metal: string | null;
+  restored_at?: string | null;
 }
 interface AddressRow { asset_id: string; ruling_id: string | null; network: string; address: string; verified: number; approved: number }
 type Networks = Map<string, AddressRow[]>;
@@ -94,7 +99,7 @@ function present(r: Row, networks: Networks, copies: Copies) {
     // Gold and silver tokens: the metal. Two tokens of the same metal are never swapped directly for each other.
     metal: r.metal,
     tiles: card.tiles ?? [], activity: card.activity ?? null,
-    approvedAt, lastReviewed, nextReview: approvedAt ? r.next_review : null, updatedAt: r.signed_at ?? r.created_at,
+    approvedAt, lastReviewed, nextReview: approvedAt ? r.next_review : null, updatedAt: r.restored_at && r.signed_at && r.restored_at > r.signed_at ? r.restored_at : r.signed_at ?? r.created_at,
     preliminary: !approvedAt, ...(approvedAt ? {} : { disclaimer: DISCLAIMER }),
     footer: footerFor(approvedAt, lastReviewed), criteria: "SCCF 1.0",
   };
@@ -141,7 +146,7 @@ async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary
   const scope = opts.assetIds ? [...new Set([...opts.assetIds, ...opts.assetIds.flatMap((id) => (links.has(id) ? [links.get(id)!.originalAssetId] : []))])] : undefined;
   const ids = scope ? JSON.stringify(scope) : null;
   const only = (col: string, param: string) => (ids ? `AND ${col} IN (SELECT value FROM json_each(${param}))` : "");
-  const signedRows = (await db.prepare(`SELECT ${COLS} FROM (${SIGNED(only("r.asset_id", "?2"))}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id LEFT JOIN ruling_company rc ON rc.ruling_id = x.id LEFT JOIN ruling_metal rm ON rm.ruling_id = x.id
+  const signedRows = (await db.prepare(`SELECT ${COLS}, ${RESTORED} FROM (${SIGNED(only("r.asset_id", "?2"))}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id LEFT JOIN ruling_company rc ON rc.ruling_id = x.id LEFT JOIN ruling_metal rm ON rm.ruling_id = x.id
       WHERE x.rn = 1 ORDER BY x.asset_id`).bind(...(ids ? [asOf, ids] : [asOf])).all<Row>()).results;
   const nets: Networks = new Map();
   const addr = db.prepare(`SELECT n.asset_id, n.ruling_id, n.network, n.address, n.verified, ${ADDRESS_APPROVED} AS approved
@@ -186,6 +191,20 @@ const csvCell = (v: unknown) => {
 
 export const api = new Hono<{ Bindings: Bindings; Variables: { preliminary: boolean; clientId: string; records?: number } }>();
 
+/** Whatever goes wrong, the client gets the promised JSON shape and a hint when to try again; the cause stays in the log. */
+api.onError((e, c) => {
+  console.error(JSON.stringify({ api: c.req.path, error: (e as Error).message }));
+  c.header("Retry-After", "300");
+  return c.json({ error: "The service is temporarily unavailable; keep using your stored copy and try again later", poweredBy: POWERED_BY }, 503);
+});
+
+// Rulings are never kept by a cache on the way: a withdrawn ruling must not be served again.
+api.use("*", async (c, next) => {
+  await next();
+  c.header("Cache-Control", "no-store");
+  if (c.res.status === 429) c.header("Retry-After", String(Math.ceil((86_400_000 - (Date.now() % 86_400_000)) / 1000)));
+});
+
 api.use("*", async (c, next) => {
   const key = c.req.header("X-API-Key");
   const db = c.env.DB;
@@ -215,14 +234,18 @@ api.get("/rulings", async (c) => {
   if (status && !STATUSES.includes(status)) return c.json({ error: `status must be one of ${STATUSES.join(", ")}`, poweredBy: POWERED_BY }, 400);
   let rulings = await currentRulings(c.env.DB, { preliminary: c.get("preliminary") });
   c.set("records", rulings.length); // what was read, whatever the filters leave
-  if (status) rulings = rulings.filter((r) => (r.status === "Haram: not an asset" ? "Haram" : r.status) === status);
-  if (cls) rulings = rulings.filter((r) => r.class === cls);
+  // "Haram" also finds "Haram: not an asset"; the longer status finds only itself.
+  if (status) rulings = rulings.filter((r) => r.status === status || (status === "Haram" && r.status === "Haram: not an asset"));
+  if (cls) rulings = rulings.filter((r) => r.class === cls.trim().toUpperCase());
   return c.json({ poweredBy: POWERED_BY, count: rulings.length, rulings });
 });
 
 api.get("/assets/:id", async (c) => {
   const [ruling] = await currentRulings(c.env.DB, { preliminary: c.get("preliminary"), assetIds: [c.req.param("id")] });
-  if (!ruling) return c.json({ error: "No published ruling for this asset", poweredBy: POWERED_BY }, 404);
+  if (!ruling) {
+    const known = await c.env.DB.prepare("SELECT 1 FROM assets WHERE id = ?").bind(c.req.param("id")).first();
+    return c.json({ error: known ? "Not yet rated: this token has no published ruling" : "Unknown assetId", known: !!known, poweredBy: POWERED_BY }, 404);
+  }
   return c.json({ poweredBy: POWERED_BY, ruling });
 });
 
@@ -250,6 +273,8 @@ api.get("/lookup", async (c) => {
   const q = (k: string) => c.req.query(k)?.trim() || undefined;
   const [coingeckoId, cmcId, ticker, network, address, chainIdText] = ["coingeckoId", "cmcId", "ticker", "network", "address", "chainId"].map(q);
   let ids: string[];
+  const ways = [coingeckoId, cmcId, ticker, network || address || chainIdText].filter(Boolean).length;
+  if (ways > 1) return c.json({ error: "Give only one of coingeckoId, cmcId, ticker, network and address, or chainId and address", poweredBy: POWERED_BY }, 400);
   if (chainIdText) {
     const chainId = Number(chainIdText);
     if (!/^\d+$/.test(chainIdText) || !isSwapChainId(chainId))
@@ -282,7 +307,10 @@ api.get("/lookup", async (c) => {
   // By address: only tokens whose shown record carries that address (not one from a waiting or returned draft).
   if (network && address)
     rulings = rulings.filter((r) => r.networks.some((n) => n.network.toLowerCase() === network.toLowerCase() && n.address.toLowerCase() === address.toLowerCase()));
-  return c.json({ poweredBy: POWERED_BY, count: rulings.length, rulings });
+  // By name, `known` tells a token without a ruling yet from one the Screener has never registered. An address says less:
+  // it may come from an unapproved draft, so it is not reported.
+  const known = network || address ? {} : { known: ids.length > 0 };
+  return c.json({ poweredBy: POWERED_BY, count: rulings.length, ...known, rulings });
 });
 
 /**
@@ -371,3 +399,5 @@ api.get("/export.csv", async (c) => {
     "X-Powered-By": POWERED_BY, "X-SCCF-Version": "1", "X-SCCF-Date": generatedAt, "X-SCCF-Bookmark": bookmark, "X-SCCF-Fingerprint": fingerprint, "X-SCCF-Content-Hash": `sha256:${fingerprint}`,
   });
 });
+
+api.all("*", (c) => c.json({ error: "No such address; see the developer guide", poweredBy: POWERED_BY }, 404));
