@@ -86,8 +86,8 @@ describe("the copies and wrapped-token lists must move", () => {
     expect((await listsCheck(db, after(1))).level).toBe("green");
     const amber = await listsCheck(db, after(3));
     expect(amber.level).toBe("amber");
-    // Only ETH is approved here, so only ETH's four priority copies count.
-    expect(amber.reason).toMatch(/no progress for over 2 days on: copies you asked for first \(4\)/);
+    // Only ETH and WBTC are approved here: ETH's four priority copies and WBTC's one count.
+    expect(amber.reason).toMatch(/no progress for over 2 days on: copies you asked for first \(5\)/);
     expect(amber.reason).toContain("wrapped tokens not linked to their original (1)");
     expect((await listsCheck(db, after(5))).level).toBe("red");
     const at = after(4.5).toISOString();
