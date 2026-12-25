@@ -1,5 +1,6 @@
 import type { Answer, RulingRow } from "../db/types";
 import { compare } from "./compare";
+import { recordChanges } from "./published";
 
 export class Refused extends Error {}
 
@@ -154,17 +155,36 @@ export async function reopen(db: D1Database, rulingId: string, note: string, wit
 }
 
 /**
+ * The ruling a re-review confirms: the approved one it replaces. It may replace it by way of drafts that the Checker
+ * returned, if each of them already gave the same result. Any other history (a draft that gave another result, one
+ * returned by the Scholar, a withdrawn ruling) is his to decide.
+ */
+async function confirmedBy(db: D1Database, r: RulingRow): Promise<RulingRow> {
+  let at = r;
+  for (let i = 0; i < 6 && at.supersedes; i++) {
+    at = await getRuling(db, at.supersedes);
+    if (await isPublic(db, at.id)) return at;
+    const byChecker = await db.prepare("SELECT 1 FROM draft_checks WHERE ruling_id = ? AND verdict = 'returned'").bind(at.id).first();
+    if (!byChecker || at.status !== r.status || at.code !== r.code) break;
+  }
+  throw new Refused("Standing approval needs an earlier approved ruling");
+}
+
+/** The re-review could be confirmed, but its public text is new: it is confirmed as soon as the Checker passes it. */
+export class AwaitsChecker extends Refused {}
+
+/**
  * Confirms an unchanged re-review under the Scholar's standing approval.
- * Refuses anything that must reach the Scholar: a changed status or code, an open question,
+ * Refuses anything that must reach the Scholar: a changed status, code or answer, an open question,
  * Low confidence, D1, a Scholar item, an unstructured import, no approved earlier ruling, or a redraft
- * that answers the Scholar's own return or reopen note. Called for every re-review draft the AI Analyst submits.
+ * that answers the Scholar's own return or reopen note. Since 25 December 2026 also a changed address, original,
+ * company or metal; and a changed public text waits for the Checker's pass first (AwaitsChecker).
+ * Called for every re-review draft the AI Analyst submits, and again when the Checker passes one.
  */
 export async function standingConfirm(db: D1Database, rulingId: string): Promise<void> {
   const r = await getRuling(db, rulingId);
   await assertOpen(db, r);
-  if (!r.supersedes) throw new Refused("Standing approval needs an earlier approved ruling");
-  const prev = await getRuling(db, r.supersedes);
-  if (!(await isPublic(db, prev.id))) throw new Refused("Standing approval needs an earlier approved ruling");
+  const prev = await confirmedBy(db, r);
   if (prev.status !== r.status) throw new Refused(`The status changed (${prev.status} to ${r.status})`);
   if (prev.code !== r.code) throw new Refused(`The code changed (${prev.code} to ${r.code})`);
   if (r.code === "D1") throw new Refused("A D1 result always goes to the Scholar");
@@ -195,5 +215,10 @@ export async function standingConfirm(db: D1Database, rulingId: string): Promise
   );
   if (diff.needsScholar)
     throw new Refused(`Answers changed since the earlier ruling: ${diff.changes.map((c) => `${c.checkId} ${c.from} to ${c.to}`).join(", ") || "earlier ruling has no structured checks"}`);
-  await sign(db, r, "standing", "Standing approval", "Confirmed under standing approval: no change");
+  const record = (await recordChanges(db, [r.id])).get(r.id);
+  if (record?.facts.length) throw new Refused(`Published facts changed: ${record.facts.join(" ")}`);
+  if (record?.text && !(await db.prepare("SELECT 1 FROM draft_checks WHERE ruling_id = ? AND verdict = 'passed'").bind(r.id).first()))
+    throw new AwaitsChecker("Nothing changed but the public text: it is confirmed once the Checker has passed it");
+  await sign(db, r, "standing", "Standing approval", record?.text
+    ? "Confirmed under standing approval: same ruling, new text passed by the Checker" : "Confirmed under standing approval: no change");
 }

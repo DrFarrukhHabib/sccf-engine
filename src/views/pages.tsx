@@ -50,6 +50,14 @@ const CheckDetails = ({ r }: { r: Row }) => {
   );
 };
 
+/** Published facts this draft would change: easy to miss when the result stays the same, so they are shown first. */
+const ChangedFacts = ({ r }: { r: Row }) => r.changed_facts?.length ? (
+  <div class="note changed-facts">
+    <p><b>This draft changes facts that clients already have:</b></p>
+    <ul>{(r.changed_facts as string[]).map((f) => <li>{f}</li>)}</ul>
+  </div>
+) : null;
+
 interface QuestionBackground { about?: string; facts?: { text: string; source?: string }[]; notFound?: string[]; rule?: Rule; places?: Place[] }
 /** A question's background as data, or null for older plain text. */
 const backgroundOf = (context: string | null): QuestionBackground | null => {
@@ -159,7 +167,7 @@ const CONFIDENCE_RANK: Record<string, string> = { High: "1", Medium: "2", Low: "
 
 /** In the one-click "Approve these" set: same status as the old system (the table's rows), High confidence, no open question. */
 /** Must agree with MATCHING in routes/desk.tsx: what the green button approves. */
-const oneClick = (r: Row) => r.confidence === "High" && !(r.open_questions > 0) && !r.send_to_scholar
+const oneClick = (r: Row) => r.confidence === "High" && !(r.open_questions > 0) && !r.send_to_scholar && !r.changed_facts?.length
   && r.check_verdict === "passed" && r.old_status === r.status && r.old_code === r.code && (!r.pub_status || (r.pub_status === r.status && r.pub_code === r.code));
 
 const DraftTable = ({ rows, approve = false, back = "/desk/queue" }: { rows: Row[]; approve?: boolean; back?: string }) => (
@@ -473,6 +481,7 @@ export const RulingPage = ({ r, checks, changes, previous, previousPublished = f
         <div><span class="muted">New draft</span><br /><Status status={r.status} code={r.code} big /></div>
         <div style="margin-left:auto"><Comparison r={r} /></div>
       </div>
+      <ChangedFacts r={r} />
       <Certainty r={r} />
       <p class="meta">
         {r.earlier_status && <>Earlier published: {r.earlier_status} · </>}
@@ -1178,6 +1187,7 @@ const DraftDecision = ({ d }: { d: InboxDraft }) => {
         <span class="arrow" aria-hidden="true">→</span>
         <div><span class="muted">New ruling</span><Status status={r.status} code={r.code} big /></div>
       </div>
+      <ChangedFacts r={r} />
       <Briefing json={r.briefing ?? null} status={r.status} />
       <Certainty r={r} />
       <div class="ib-panel"><CheckDetails r={r} /></div>
