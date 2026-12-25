@@ -1397,7 +1397,8 @@ export const TokensPage = ({ rows }: { rows: TokenRow[] }) => {
   return (
     <Layout title="Tokens" active="/desk/tokens">
       <p class="muted" style="margin:0 0 12px">Every token, once. Press a box to show only those; press it again to show all.</p>
-      <div class="ftiles" aria-label="Published result">
+      <div class="ftiles five" aria-label="Published result">
+        <Tile f="screened" n={rows.filter((r) => r.status).length} label="Tokens screened" c="Total" icon="Σ" />
         <Tile f="Halal" n={result("Halal")} label="Halal" c="Halal" icon="✓" /><Tile f="Doubtful" n={result("Doubtful")} label="Doubtful" c="Doubtful" icon="?" />
         <Tile f="Haram" n={result("Haram")} label="Haram" c="Haram" icon="✕" /><Tile f="Check the company" n={result("Check the company")} label="Check the company" c="Check" icon="⌕" />
       </div>
