@@ -33,6 +33,9 @@ export const PRIORITY_COPIES = [
   { label: "Binance-Peg BSC-USD (USDT on BNB Chain)", originalTicker: "USDT", copyTicker: "USDT", kind: "bridged", chainIds: [56] },
   { label: "Binance-Peg Dai (DAI on BNB Chain)", originalTicker: "DAI", copyTicker: "DAI", kind: "bridged", chainIds: [56] },
   { label: "BTCB (Binance-Peg Bitcoin on BNB Chain)", originalTicker: "BTC", copyTicker: "BTCB", kind: "bridged", chainIds: [56] },
+  // Added 25 December 2026: the versions people trade; the protocol refuses LINK on both chains until they are decided.
+  { label: "LINK on BNB Chain from the BNB Chain bridge (0xf8a0bf9cf54bb92f17374d9e9a321e6a111a51bd; not Chainlink's own contract 0x404460c6a5ede2d891e8297795264fde62adbb75)", originalTicker: "LINK", copyTicker: "LINK", kind: "bridged", chainIds: [56] },
+  { label: "LINK on Polygon from the Polygon PoS bridge (0x53e0bca35ec356bd5dddfebbd1fc0fd03fabad39; not Chainlink's own contract 0xb0897686c545045afc77cf20ec7a532e3120e0f1)", originalTicker: "LINK", copyTicker: "LINK", kind: "bridged", chainIds: [137] },
 ] as const;
 export const HELD_BY = ["bridge contract", "issuer", "custodian"] as const;
 const TRI = ["yes", "no", "not_found"] as const;
