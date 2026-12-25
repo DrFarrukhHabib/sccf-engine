@@ -1,10 +1,13 @@
 /**
  * The Checker: a second AI, in its own nightly run, that opens the sources of each waiting draft and confirms that they
  * support it (agreed with the Scholar on 19 December 2026). It may send a faulty draft back to the AI Analyst without
- * asking him. It never approves a draft, never changes a result, and never touches a published ruling.
+ * asking him. It never approves a draft, never changes a result, and never touches a published ruling. One exception,
+ * the Scholar's decision of 25 December 2026: a re-review that changes only the public text is confirmed under his
+ * standing approval once it passes here.
  * Since 20 December 2026 it also tests each question with its finished answers, and each copy check, so that he comes last.
  */
-import { assertOpen, getRuling, Refused } from "./approve";
+import { assertOpen, getRuling, Refused, standingConfirm } from "./approve";
+import { recordChanges } from "./published";
 import { FINISHED_OPEN, type FinishedAnswer } from "./answers";
 
 /** Starts the question that carries the Checker's note. It is not an answer of the Scholar and can never be cited as one. */
@@ -75,12 +78,13 @@ export async function draftForCheck(db: D1Database, id: string) {
   const answers = (await db.prepare("SELECT check_id AS checkId, question, answer, evidence, source_url AS sourceUrl, accessed_at AS accessedAt FROM ruling_checks WHERE ruling_id = ? ORDER BY check_id").bind(id).all()).results;
   const networks = (await db.prepare("SELECT network, address FROM network_addresses WHERE ruling_id = ? ORDER BY network, address").bind(id).all()).results;
   const published = await db.prepare(
-    `SELECT p.status, p.code FROM rulings p JOIN signatures s ON s.ruling_id = p.id AND s.role IN ('approved', 'standing')
-     WHERE p.asset_id = ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = p.id AND e.type = 'Return') ORDER BY s.at DESC LIMIT 1`,
-  ).bind(r.assetId).first();
+    `SELECT p.status, p.code, t.what, t.why, t.how, t.know FROM rulings p JOIN signatures s ON s.ruling_id = p.id AND s.role IN ('approved', 'standing') LEFT JOIN public_fields t ON t.ruling_id = p.id
+     WHERE p.asset_id = ? AND p.id != ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = p.id AND e.type = 'Return') ORDER BY s.at DESC LIMIT 1`,
+  ).bind(r.assetId, id).first();
+  const changed = (await recordChanges(db, [id])).get(id);
   const earlier = (await db.prepare("SELECT verdict, summary, problems, at FROM draft_checks WHERE asset_id = ? ORDER BY at DESC LIMIT 3").bind(r.assetId)
     .all<{ verdict: string; summary: string; problems: string; at: string }>()).results.map((d) => ({ ...d, problems: json(d.problems) }));
-  return { ...head, publishedRuling: published, scholarInstruction: await instruction(db, r.assetId), briefing: json(briefing), publicFields: { what, why, how, know }, networks, answers, earlierChecks: earlier };
+  return { ...head, publishedRuling: published, changedFacts: changed?.facts ?? [], textChanged: changed?.text ?? false, scholarInstruction: await instruction(db, r.assetId), briefing: json(briefing), publicFields: { what, why, how, know }, networks, answers, earlierChecks: earlier };
 }
 
 const page = (u: string) => u.trim().replace(/[#?].*$/, "").replace(/\/$/, "").toLowerCase();
@@ -124,7 +128,7 @@ const noteOf = (summary: string, problems: Problem[], instruction?: string) =>
     + (instruction ? ` The Scholar's latest instruction on this token still applies: "${instruction}"` : "");
 
 /** Records the Checker's verdict on one draft; a returned draft goes back to the AI Analyst's redraft list. */
-export async function recordCheck(db: D1Database, id: string, b: VerdictBody): Promise<{ verdict: Verdict; reason?: string }> {
+export async function recordCheck(db: D1Database, id: string, b: VerdictBody): Promise<{ verdict: Verdict; reason?: string; confirmed?: boolean }> {
   const { summary, problems, opened } = verdictOf(b);
   const r = await getRuling(db, id);
   await assertOpen(db, r);
@@ -155,7 +159,12 @@ export async function recordCheck(db: D1Database, id: string, b: VerdictBody): P
         .bind(crypto.randomUUID(), r.asset_id, id, note, at),
     ] : []),
   ]);
-  return { verdict, ...(reason ? { reason } : {}) };
+  // An unchanged re-review with new text waited only for this pass. Anything else stays with the Scholar.
+  let confirmed = false;
+  if (verdict === "passed" && r.review_type === "Re-review") {
+    try { await standingConfirm(db, id); confirmed = true; } catch (e) { if (!(e instanceof Refused)) throw e; }
+  }
+  return { verdict, ...(reason ? { reason } : {}), ...(confirmed ? { confirmed } : {}) };
 }
 
 /** Everything the Checker needs to test one question: what the Scholar will see, the research behind it, and each finished answer. */

@@ -696,11 +696,12 @@ describe("the Rulebook is easy to read at a glance", () => {
 
 describe("contract addresses on the ruling page", () => {
   it("shows the chains and addresses given with this draft, marked as checked by the protocol", async () => {
+    await ruling("NET-0");
     await ruling("NET-1");
     await db.batch([
       db.prepare("INSERT INTO public_fields (ruling_id, what, why, how) VALUES ('NET-1', 'a dollar stablecoin', 'Because.', 'Spot only.')"),
       db.prepare("INSERT INTO network_addresses (asset_id, ruling_id, network, address) VALUES ('SCCF-0104', 'NET-1', 'Ethereum', '0xDESKADDRESS')"),
-      db.prepare("INSERT INTO network_addresses (asset_id, network, address) VALUES ('SCCF-0104', 'Base', '0xOTHERDRAFT')"),
+      db.prepare("INSERT INTO network_addresses (asset_id, ruling_id, network, address) VALUES ('SCCF-0104', 'NET-0', 'Base', '0xOTHERDRAFT')"),
     ]);
     const html = await (await desk("/desk/rulings/NET-1")).text();
     expect(html).toContain("0xDESKADDRESS");
@@ -1090,5 +1091,23 @@ describe("a draft that needs the Scholar's judgment", () => {
     expect((await desk("/desk/approve-matching", form({ back: "/desk/inbox" }))).status).toBe(303);
     expect(await isPublic(db, "R-OS-1")).toBe(true);
     expect(await isPublic(db, "R-OS-2")).toBe(false);
+  });
+});
+
+describe("a draft with the same result that changes a published fact", () => {
+  it("shows the change first and is never part of the one-press group approval", async () => {
+    await db.prepare("INSERT INTO assets (id, name, ticker, class, old_status, old_code) VALUES ('CF-1', 'Changed Facts', 'CFT', 'UTIL', 'Halal', 'H1')").run();
+    for (const [id, at] of [["CF-a", "2026-12-01"], ["CF-b", "2026-12-24"]])
+      await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, confidence, review_type, created_at) VALUES (?, 'CF-1', '1.0', 'Halal', 'H1', 'High', 'Re-review', ?)").bind(id, at).run();
+    await db.prepare("INSERT INTO signatures (ruling_id, role, by_whom, at) VALUES ('CF-a', 'approved', 'Shariah Scholar', '2026-12-02')").run();
+    for (const [id, x] of [["CF-a", "a"], ["CF-b", "b"]])
+      await db.prepare("INSERT INTO network_addresses (asset_id, ruling_id, network, address) VALUES ('CF-1', ?, 'Ethereum', ?)").bind(id, `0x${x.repeat(40)}`).run();
+    const inbox = await (await desk("/desk/inbox?item=d%3ACF-b")).text();
+    expect(inbox).toContain("This draft changes facts that clients already have");
+    expect(inbox).toContain(`New address on Ethereum: 0x${"b".repeat(40)}`);
+    expect(await (await desk("/desk/rulings/CF-b")).text()).toContain("This draft changes facts that clients already have");
+    expect(await (await desk("/desk/queue")).text()).not.toMatch(/The button approves: [^<]*CFT/);
+    await desk("/desk/approve-matching", form({ back: "/desk/inbox" }));
+    expect(await isPublic(db, "CF-b")).toBe(false);
   });
 });

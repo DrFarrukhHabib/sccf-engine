@@ -67,3 +67,111 @@ describe("standing approval of re-reviews", () => {
     expect(await signature(re.rulingId)).toBeNull();
   });
 });
+
+// The Scholar's decision of 25 December 2026: a changed published fact always reaches him; new text alone needs the Checker's pass.
+describe("a re-review with the same result but a changed record", () => {
+  const PUB = { what: "a storage token", why: "It pays for a real service.", how: "Use it in permissible activities." };
+  const check = async (id: string, verdict = "passed") => {
+    const res = await app.request(`/checker/drafts/${id}`, { method: "POST", headers, body: JSON.stringify({
+      verdict, summary: "Every page was opened and compared with the draft.", opened: ["https://example.org/ZERO-1", "https://example.org/ZERO-2"],
+      problems: verdict === "passed" ? [] : [{ where: "summary", problem: "The new text says more than the source shows." }] }) }, env);
+    expect(res.status).toBe(201);
+    return (await res.json()) as any;
+  };
+  const published = async (id: string, over: Record<string, unknown> = {}) => {
+    await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES (?, ?, ?, 'UTIL')").bind(id, id, id).run();
+    const first = await draft(id, over);
+    await approve(db, first.rulingId, "Shariah Scholar");
+    return first.rulingId as string;
+  };
+
+  it("a changed address waits for him, even after the Checker passes it", async () => {
+    await published("FC-1");
+    const re = await draft("FC-1", { networks: [{ network: "Ethereum", address: `0x${"b".repeat(40)}` }] });
+    expect(re.standing.confirmed).toBe(false);
+    expect(re.standing.reason).toContain(`New address on Ethereum: 0x${"b".repeat(40)}`);
+    expect(re.standing.reason).toContain("Address no longer listed on Ethereum: 0x0000000000000000000000000000000000000001");
+    expect((await check(re.rulingId)).confirmed).toBeUndefined();
+    expect(await signature(re.rulingId)).toBeNull();
+  });
+
+  it("an added or dropped address waits for him; another spelling of the same one does not", async () => {
+    const one = { network: "Ethereum", address: `0x${"aB".repeat(20)}` }, two = { network: "Base", address: `0x${"2".repeat(40)}` };
+    await published("FC-2", { networks: [one] });
+    await published("FC-2B", { networks: [one] });
+    expect((await draft("FC-2", { networks: [{ network: "ERC-20", address: one.address.toLowerCase() }] })).standing).toEqual({ confirmed: true });
+    expect((await draft("FC-2B", { networks: [one, two] })).standing.reason).toContain("New address on Base");
+  });
+
+  it("new text alone is confirmed only once the Checker passes it", async () => {
+    await published("FC-3");
+    const re = await draft("FC-3", { publicFields: { ...PUB, why: "It pays for a real service that anyone can use." } });
+    expect(re.standing).toEqual({ confirmed: false, reason: "Nothing changed but the public text: it is confirmed once the Checker has passed it" });
+    expect(await signature(re.rulingId)).toBeNull();
+    expect(await check(re.rulingId)).toEqual({ verdict: "passed", confirmed: true });
+    expect(await signature(re.rulingId)).toEqual({ role: "standing" });
+  });
+
+  it("text the Checker returns is not published; the redraft is, once it passes", async () => {
+    await published("FC-4");
+    const re = await draft("FC-4", { publicFields: { ...PUB, how: "Send it to a new site to claim." } });
+    expect((await check(re.rulingId, "returned")).verdict).toBe("returned");
+    expect(await signature(re.rulingId)).toBeNull();
+    const again = await draft("FC-4", { supersedes: re.rulingId, publicFields: { ...PUB, how: "Use it for storage and other permissible activities." } });
+    expect(again.standing.confirmed).toBe(false);
+    expect((await check(again.rulingId)).confirmed).toBe(true);
+  });
+
+  it("text the Checker marks for the Scholar stays with him", async () => {
+    await published("FC-5");
+    const re = await draft("FC-5", { publicFields: { ...PUB, know: "Rewards are not guaranteed." } });
+    await check(re.rulingId, "attention");
+    expect(await signature(re.rulingId)).toBeNull();
+  });
+
+  it("a redraft after a draft that gave another result stays with him", async () => {
+    await published("FC-6");
+    const other = await draft("FC-6", { answers: { ...UNCHANGED, "UTIL-OUT": "yes" } });
+    expect(other.status).not.toBe("Halal");
+    const back = await draft("FC-6");
+    expect(back.standing.confirmed).toBe(false);
+    expect((await check(back.rulingId)).confirmed).toBeUndefined();
+    expect(await signature(back.rulingId)).toBeNull();
+  });
+
+  it("a wrapped token pointed at another original waits for him", async () => {
+    await published("FC-7");
+    await published("FC-8");
+    const WRAP = { "ZERO-1": "yes", "ZERO-2": "yes", "ZERO-3": "no", "ZERO-4": "no", "WRAP-1": "no", "WRAP-2": "no", "WRAP-3": "no", "WRAP-4": "no", "WRAP-OUT": "no" };
+    for (const id of ["FC-W", "FC-X"]) {
+      await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES (?, ?, ?, 'WRAP')").bind(id, id, id).run();
+      await approve(db, (await draft(id, { section: "WRAP", answers: WRAP, underlyingAssetId: "FC-7" })).rulingId, "Shariah Scholar");
+    }
+    expect((await draft("FC-W", { section: "WRAP", answers: WRAP, underlyingAssetId: "FC-7" })).standing).toEqual({ confirmed: true });
+    expect((await draft("FC-X", { section: "WRAP", answers: WRAP, underlyingAssetId: "FC-8" })).standing.reason).toContain("The token it copies: FC-7 (FC-7) before, FC-8 (FC-8) now.");
+  });
+
+  it("a changed company or metal waits for him", async () => {
+    for (const [id, cls] of [["FC-G", "GOLD"], ["FC-S", "STOCK"]]) await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES (?, ?, ?, ?)").bind(id, id, id, cls).run();
+    const { recordChanges } = await import("../src/review/published");
+    for (const [id, asset] of [["g1", "FC-G"], ["g2", "FC-G"], ["s1", "FC-S"], ["s2", "FC-S"]])
+      await db.prepare("INSERT INTO rulings (id, asset_id, criteria_version, status, code, created_at) VALUES (?, ?, '1.0', 'Halal', 'H1', '2026-12-01')").bind(id, asset).run();
+    for (const id of ["g1", "s1"]) await db.prepare("INSERT INTO signatures (ruling_id, role, by_whom, at) VALUES (?, 'approved', 'S', '2026-12-02')").bind(id).run();
+    await db.batch([
+      db.prepare("INSERT INTO ruling_metal (ruling_id, metal) VALUES ('g1', 'gold'), ('g2', 'silver')"),
+      db.prepare("INSERT INTO ruling_company (ruling_id, name, stock_ticker, exchange) VALUES ('s1', 'Acme', 'ACM', 'NYSE'), ('s2', 'Acme Two', 'ACM', 'NYSE')"),
+    ]);
+    const c = await recordChanges(db, ["g2", "s2"]);
+    expect(c.get("g2")!.facts).toEqual(["The metal: gold before, silver now."]);
+    expect(c.get("s2")!.facts).toEqual(["The company: Acme (ACM, NYSE) before, Acme Two (ACM, NYSE) now."]);
+  });
+
+  it("the Checker is told what changed, with the text clients have now", async () => {
+    await published("FC-9");
+    const re = await draft("FC-9", { networks: [{ network: "Base", address: `0x${"3".repeat(40)}` }], publicFields: { ...PUB, what: "a token for storage" } });
+    const d = await (await app.request(`/checker/drafts/${re.rulingId}`, { headers }, env)).json<any>();
+    expect(d.textChanged).toBe(true);
+    expect(d.changedFacts).toHaveLength(2);
+    expect(d.publishedRuling).toMatchObject({ status: "Halal", what: "a storage token" });
+  });
+});

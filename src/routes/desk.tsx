@@ -6,6 +6,7 @@ import { hashKey, newKey } from "../auth/keys";
 import type { Answer } from "../db/types";
 import { approve, approveMany, isPublic, Refused, reopen, returnWithNote, WAITING_DRAFT, withdraw } from "../review/approve";
 import { compare } from "../review/compare";
+import { recordChanges } from "../review/published";
 import { chooseAnswer, FINISHED_OPEN } from "../review/answers";
 import type { Bindings } from "../index";
 import { fastLane, freezeWave, waveProgress } from "../waves";
@@ -51,6 +52,12 @@ const MATCHING = `${OPEN} AND r.confidence = 'High' AND a.old_status = r.status 
   AND NOT EXISTS (SELECT 1 FROM questions q WHERE ${PENDING_WHERE})
   AND EXISTS (SELECT 1 FROM draft_checks d WHERE d.ruling_id = r.id AND d.verdict = 'passed')
   AND COALESCE(${PUBLISHED("status")}, r.status) = r.status AND COALESCE(${PUBLISHED("code")}, r.code) = r.code`;
+/** The matching drafts, without those that change a published address, original, company or metal: he looks at each of these. */
+async function matchingDrafts(db: D1Database): Promise<{ id: string; name: string }[]> {
+  const { results } = await db.prepare(`SELECT r.id, a.name FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${MATCHING} ORDER BY a.name`).all<{ id: string; name: string }>();
+  const changes = await recordChanges(db, results.map((r) => r.id));
+  return results.filter((r) => !changes.get(r.id)?.facts.length);
+}
 /** The Checker's verdict on a draft, for the desk. */
 const CHECK_COLS = `(SELECT d.verdict FROM draft_checks d WHERE d.ruling_id = r.id) AS check_verdict,
   (SELECT d.summary FROM draft_checks d WHERE d.ruling_id = r.id) AS check_summary, (SELECT d.problems FROM draft_checks d WHERE d.ruling_id = r.id) AS check_problems,
@@ -108,13 +115,14 @@ export function createDesk(opts: DeskOptions = {}) {
     let draft: InboxDraft | null = null;
     if (selected?.kind === "draft") {
       const r = (await load(db, selected.row.id))!;
+      r.changed_facts = (await recordChanges(db, [r.id])).get(r.id)?.facts ?? [];
       const deciding = r.deciding_question ? { question: r.deciding_question as string } : await db.prepare("SELECT question FROM catalog_checks WHERE id = ? AND version = ?")
         .bind(r.deciding_check, r.criteria_version).first<{ question: string }>();
       const publicText = await db.prepare("SELECT what, why, how, know, usage_line FROM public_fields WHERE ruling_id = ?").bind(r.id).first<Record<string, any>>();
       draft = { r, checks: await checksOf(db, r.id), decidingText: deciding?.question ?? null, publicText, networks: [] };
     }
     const tokens = await tokenList(db);
-    const matching = (await db.prepare(`SELECT a.name FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${MATCHING} ORDER BY a.name`).all<{ name: string }>()).results;
+    const matching = await matchingDrafts(db);
     const onTheWay = { checker: tokens.filter((t) => t.stage === "checker").length, copies: allCopies.length - copies.length, analyst: tokens.filter((t) => t.stage === "analyst").length, nextRun: `${dubaiTime(nextAnalystRun())} (Dubai)` };
     return c.html(<InboxPage items={items} selected={selected} draft={draft} matching={matching} onTheWay={onTheWay} health={asShown(await latestHealth(db))} />);
   });
@@ -137,7 +145,9 @@ export function createDesk(opts: DeskOptions = {}) {
     ).all();
     const questions = await db.prepare(`${OPEN_QUESTIONS} ORDER BY q.created_at`).all();
     const seenRow = await db.prepare("SELECT value FROM meta WHERE key = 'analyst_seen'").first<{ value: string }>();
-    const eligible = await db.prepare(`SELECT COUNT(*) AS n FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${MATCHING}`).first<{ n: number }>();
+    const eligible = await matchingDrafts(db);
+    const changes = await recordChanges(db, drafts.results.map((r) => r.id));
+    for (const r of drafts.results) r.changed_facts = changes.get(r.id)?.facts ?? [];
     const approved = await db.prepare(
       `SELECT COUNT(DISTINCT r.asset_id) AS n FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved','standing')
        WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')`,
@@ -146,7 +156,7 @@ export function createDesk(opts: DeskOptions = {}) {
     const lane = (await fastLane(db, 50)).length;
     const asked = await db.prepare("SELECT id, text, at FROM requests WHERE type = 'scholar-token' AND status = 'open' ORDER BY at").all();
     return c.html(<QueuePage drafts={drafts.results} returned={returned.results} questions={questions.results}
-      approved={approved?.n ?? 0} eligible={eligible?.n ?? 0} progress={progress} fastLane={lane} asked={asked.results}
+      approved={approved?.n ?? 0} eligible={eligible.length} progress={progress} fastLane={lane} asked={asked.results}
       analystSeen={seenRow?.value ?? null} health={asShown(await latestHealth(db))}
       alertTest={c.req.query("alert") ? { kind: c.req.query("alert")!, why: c.req.query("why") ?? "" } : null} />);
   });
@@ -168,8 +178,7 @@ export function createDesk(opts: DeskOptions = {}) {
 
   desk.post("/approve-matching", async (c) => {
     const db = c.env.DB;
-    const { results } = await db.prepare(`SELECT r.id FROM rulings r JOIN assets a ON a.id = r.asset_id WHERE ${MATCHING}`).all<{ id: string }>();
-    await approveMany(db, results.map((r) => r.id), c.get("scholar"));
+    await approveMany(db, (await matchingDrafts(db)).map((r) => r.id), c.get("scholar"));
     return c.redirect((await c.req.parseBody()).back === "/desk/inbox" ? "/desk/inbox" : "/desk/queue#matching", 303);
   });
 
@@ -194,6 +203,7 @@ export function createDesk(opts: DeskOptions = {}) {
     const open_ = !!(await db.prepare(`SELECT 1 FROM rulings r WHERE r.id = ? AND ${OPEN}`).bind(r.id).first());
     // A ruling already decided keeps its comparison with the old system.
     if (!open_) r.pub_status = r.pub_code = null;
+    else r.changed_facts = (await recordChanges(db, [r.id])).get(r.id)?.facts ?? [];
     const published = open_ ? await db.prepare(
       `SELECT r.id FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved','standing')
        WHERE r.asset_id = ? AND r.id != ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')
