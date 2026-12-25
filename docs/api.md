@@ -194,7 +194,7 @@ The Screener gives Shariah rulings; it does not verify contract addresses. A swa
 
 ## 5. Limits
 
-- **1,000 requests per key per day (UTC).** A daily sync uses two or three. Over the limit you get `429` until 00:00 UTC.
+- **1,000 requests per key per day (UTC).** A response counts as one request, plus one for every 50 records in it, so the full list (with or without filters) counts as about ten and a daily sync as one or two. Over the limit you get `429` until 00:00 UTC.
 - The Scholar can see each key's last use and daily requests.
 
 ## 6. Status codes

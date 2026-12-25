@@ -22,19 +22,25 @@ function moment(raw: string): string | null {
 }
 /** Requests one client may make per day (UTC). A daily sync needs a handful. */
 export const DAILY_LIMIT = 1000;
+/**
+ * A response counts as one request, plus one for every 50 records in it: a full list reads thousands of database rows,
+ * and the daily allowance of rows is shared by every client and the desk.
+ */
+export const RECORDS_PER_REQUEST = 50;
 const RECORD_VERSION = "1";
 
-const SIGNED = `
+/** `only` narrows to some assets inside the ranking, so the database never ranks every token to answer about one. */
+const SIGNED = (only: string) => `
   SELECT r.id, r.asset_id, r.status, r.prepared_at, r.created_at, s.at AS signed_at,
          ROW_NUMBER() OVER (PARTITION BY r.asset_id ORDER BY s.at DESC) AS rn
   FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved', 'standing')
-  WHERE s.at <= ?1
+  WHERE s.at <= ?1 ${only}
     AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return' AND e.at <= ?1)`;
-const DRAFTS = `
+const DRAFTS = (only: string) => `
   SELECT r.id, r.asset_id, r.status, r.prepared_at, r.created_at, NULL AS signed_at,
          ROW_NUMBER() OVER (PARTITION BY r.asset_id ORDER BY r.created_at DESC) AS rn
   FROM rulings r
-  WHERE NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = r.id AND s.role IN ('approved', 'standing'))
+  WHERE NOT EXISTS (SELECT 1 FROM signatures s WHERE s.ruling_id = r.id AND s.role IN ('approved', 'standing')) ${only}
     AND NOT EXISTS (SELECT 1 FROM events e WHERE e.ruling_id = r.id AND e.type = 'Return')`;
 const COLS = `x.id, x.asset_id, x.status, x.prepared_at, x.created_at, x.signed_at, a.name, a.ticker, a.class, a.coingecko_id, a.next_review,
   p.card_json, p.what, p.why, p.how, p.know, rc.name AS company_name, rc.stock_ticker AS company_ticker, rc.exchange AS company_exchange, rm.metal`;
@@ -135,8 +141,8 @@ async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary
   const scope = opts.assetIds ? [...new Set([...opts.assetIds, ...opts.assetIds.flatMap((id) => (links.has(id) ? [links.get(id)!.originalAssetId] : []))])] : undefined;
   const ids = scope ? JSON.stringify(scope) : null;
   const only = (col: string, param: string) => (ids ? `AND ${col} IN (SELECT value FROM json_each(${param}))` : "");
-  const signedRows = (await db.prepare(`SELECT ${COLS} FROM (${SIGNED}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id LEFT JOIN ruling_company rc ON rc.ruling_id = x.id LEFT JOIN ruling_metal rm ON rm.ruling_id = x.id
-      WHERE x.rn = 1 ${only("x.asset_id", "?2")} ORDER BY x.asset_id`).bind(...(ids ? [asOf, ids] : [asOf])).all<Row>()).results;
+  const signedRows = (await db.prepare(`SELECT ${COLS} FROM (${SIGNED(only("r.asset_id", "?2"))}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id LEFT JOIN ruling_company rc ON rc.ruling_id = x.id LEFT JOIN ruling_metal rm ON rm.ruling_id = x.id
+      WHERE x.rn = 1 ORDER BY x.asset_id`).bind(...(ids ? [asOf, ids] : [asOf])).all<Row>()).results;
   const nets: Networks = new Map();
   const addr = db.prepare(`SELECT n.asset_id, n.ruling_id, n.network, n.address, n.verified, ${ADDRESS_APPROVED} AS approved
     FROM network_addresses n WHERE 1 = 1 ${only("n.asset_id", "?1")} ORDER BY n.network, n.address`);
@@ -155,8 +161,8 @@ async function currentRulings(db: D1Database, opts: { asOf?: string; preliminary
   // On a past date, the next review date held then is not recorded; today's would mislead.
   if (opts.asOf) for (const item of items.values()) item.nextReview = null;
   if (opts.preliminary && !opts.asOf) {
-    const drafts = db.prepare(`SELECT ${COLS} FROM (${DRAFTS}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id LEFT JOIN ruling_company rc ON rc.ruling_id = x.id LEFT JOIN ruling_metal rm ON rm.ruling_id = x.id
-      WHERE x.rn = 1 ${only("x.asset_id", "?1")} ORDER BY x.asset_id`);
+    const drafts = db.prepare(`SELECT ${COLS} FROM (${DRAFTS(only("r.asset_id", "?1"))}) x JOIN assets a ON a.id = x.asset_id LEFT JOIN public_fields p ON p.ruling_id = x.id LEFT JOIN ruling_company rc ON rc.ruling_id = x.id LEFT JOIN ruling_metal rm ON rm.ruling_id = x.id
+      WHERE x.rn = 1 ORDER BY x.asset_id`);
     for (const d of (await (ids ? drafts.bind(ids) : drafts).all<Row>()).results) {
       const s = signed.get(d.asset_id);
       if (s && s.created_at >= d.created_at) continue;
@@ -178,7 +184,7 @@ const csvCell = (v: unknown) => {
   return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replace(/"/g, '""')}"`;
 };
 
-export const api = new Hono<{ Bindings: Bindings; Variables: { preliminary: boolean; clientId: string } }>();
+export const api = new Hono<{ Bindings: Bindings; Variables: { preliminary: boolean; clientId: string; records?: number } }>();
 
 api.use("*", async (c, next) => {
   const key = c.req.header("X-API-Key");
@@ -188,16 +194,19 @@ api.use("*", async (c, next) => {
   if (!client) return c.json({ error: "A valid X-API-Key header is required", poweredBy: POWERED_BY }, 401);
   const now = new Date().toISOString();
   const day = now.slice(0, 10);
-  const used = await db.prepare("SELECT requests FROM api_usage WHERE client_id = ? AND day = ?").bind(client.id, day).first<{ requests: number }>();
-  if ((used?.requests ?? 0) >= DAILY_LIMIT)
-    return c.json({ error: `This key has reached its daily limit of ${DAILY_LIMIT} requests; try again after 00:00 UTC`, poweredBy: POWERED_BY }, 429);
-  await db.batch([
-    db.prepare("INSERT INTO api_usage (client_id, day, requests) VALUES (?, ?, 1) ON CONFLICT (client_id, day) DO UPDATE SET requests = requests + 1").bind(client.id, day),
+  // Counted and checked in one statement, so requests sent at the same moment cannot pass the limit together.
+  const [counted] = await db.batch([
+    db.prepare(`INSERT INTO api_usage (client_id, day, requests) VALUES (?1, ?2, 1)
+      ON CONFLICT (client_id, day) DO UPDATE SET requests = requests + 1 WHERE requests < ?3 RETURNING requests`).bind(client.id, day, DAILY_LIMIT),
     db.prepare("UPDATE api_clients SET last_used_at = ? WHERE id = ?").bind(now, client.id),
   ]);
+  if (counted.results.length === 0)
+    return c.json({ error: `This key has reached its daily limit of ${DAILY_LIMIT} requests; try again after 00:00 UTC`, poweredBy: POWERED_BY }, 429);
   c.set("preliminary", client.preliminary === 1);
   c.set("clientId", client.id);
   await next();
+  const extra = Math.floor((c.get("records") ?? 0) / RECORDS_PER_REQUEST);
+  if (extra) await db.prepare("UPDATE api_usage SET requests = requests + ? WHERE client_id = ? AND day = ?").bind(extra, client.id, day).run();
 });
 
 api.get("/rulings", async (c) => {
@@ -205,6 +214,7 @@ api.get("/rulings", async (c) => {
   const cls = c.req.query("class");
   if (status && !STATUSES.includes(status)) return c.json({ error: `status must be one of ${STATUSES.join(", ")}`, poweredBy: POWERED_BY }, 400);
   let rulings = await currentRulings(c.env.DB, { preliminary: c.get("preliminary") });
+  c.set("records", rulings.length); // what was read, whatever the filters leave
   if (status) rulings = rulings.filter((r) => (r.status === "Haram: not an asset" ? "Haram" : r.status) === status);
   if (cls) rulings = rulings.filter((r) => r.class === cls);
   return c.json({ poweredBy: POWERED_BY, count: rulings.length, rulings });
@@ -260,12 +270,15 @@ api.get("/lookup", async (c) => {
     ids = (await db.prepare("SELECT DISTINCT asset_id AS id FROM network_addresses WHERE LOWER(network) = LOWER(?) AND LOWER(address) = LOWER(?)")
       .bind(network, address).all<{ id: string }>()).results.map((r) => r.id);
   } else if (coingeckoId || cmcId || ticker) {
-    const [col, val] = coingeckoId ? ["coingecko_id", coingeckoId] : cmcId ? ["cmc_id", cmcId] : ["ticker", ticker!];
-    ids = (await db.prepare(`SELECT id FROM assets WHERE LOWER(${col}) = LOWER(?) ORDER BY id`).bind(val).all<{ id: string }>()).results.map((r) => r.id);
+    const val = coingeckoId ?? cmcId ?? ticker!;
+    // Written as the indexes are: LOWER for the CoinGecko id, UPPER for the ticker, and the CoinMarketCap id (digits) as it is.
+    const match = coingeckoId ? "LOWER(coingecko_id) = LOWER(?)" : cmcId ? "cmc_id = ?" : "UPPER(ticker) = UPPER(?)";
+    ids = (await db.prepare(`SELECT id FROM assets WHERE ${match} ORDER BY id`).bind(val).all<{ id: string }>()).results.map((r) => r.id);
   } else {
     return c.json({ error: "Give one of coingeckoId, cmcId, ticker, network and address, or chainId and address", poweredBy: POWERED_BY }, 400);
   }
   let rulings = await currentRulings(db, { preliminary: c.get("preliminary"), assetIds: ids });
+  c.set("records", rulings.length);
   // By address: only tokens whose shown record carries that address (not one from a waiting or returned draft).
   if (network && address)
     rulings = rulings.filter((r) => r.networks.some((n) => n.network.toLowerCase() === network.toLowerCase() && n.address.toLowerCase() === address.toLowerCase()));
@@ -329,6 +342,7 @@ api.get("/changes", async (c) => {
   const records = new Map((await currentRulings(db, { preliminary: false, assetIds: [...latest.keys()] })).map((r) => [r.assetId, r]));
   const changes = [...latest].sort((a, b) => a[1].at.localeCompare(b[1].at))
     .map(([assetId, ev]) => ({ assetId, change: ev.change, changedAt: ev.at, ruling: records.get(assetId) ?? null }));
+  c.set("records", changes.length);
   return c.json({ poweredBy: POWERED_BY, since, until, count: changes.length, changes });
 });
 
@@ -341,11 +355,13 @@ async function exportData(db: D1Database) {
 
 api.get("/export.json", async (c) => {
   const { rulings, fingerprint, generatedAt, bookmark } = await exportData(c.env.DB);
+  c.set("records", rulings.length);
   return c.json({ poweredBy: POWERED_BY, version: "1", generatedAt, bookmark, count: rulings.length, fingerprint, contentHash: `sha256:${fingerprint}`, rulings });
 });
 
 api.get("/export.csv", async (c) => {
   const { rulings, fingerprint, generatedAt, bookmark } = await exportData(c.env.DB);
+  c.set("records", rulings.length);
   const lines = [
     "asset_id,name,ticker,status,usage_line,approved_at,last_reviewed,powered_by",
     ...rulings.map((r) => [r.assetId, r.name, r.ticker, r.status, r.usageLine, r.approvedAt, r.lastReviewed, POWERED_BY].map(csvCell).join(",")),
