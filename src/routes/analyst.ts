@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import playbook from "../../docs/analyst-playbook.md";
 import { loadCatalog } from "../catalog/load";
 import { fetchListings, type Listing } from "../market/cmc";
 import { Refused, standingConfirm } from "../review/approve";
@@ -41,7 +42,8 @@ analyst.use("*", async (c, next) => {
   c.header("Cache-Control", "no-store");
   // Every accepted call is a check-in. Reads are recorded separately, so the self-check can tell when the AI Analyst
   // is submitting work but its reads of the work list never reach the engine.
-  if (c.res.status < 400) {
+  // Reading the playbook is not one: it would hide a run that stopped right after it.
+  if (c.res.status < 400 && !c.req.path.endsWith("/playbook")) {
     try { await seen(c.env.DB, c.req.method === "GET"); } catch { /* the check-in never blocks the answer */ }
   }
 });
@@ -58,6 +60,9 @@ for (const path of ["/drafts", "/questions"]) analyst.use(path, async (c, next) 
       .bind(b.assetId, new Date().toISOString(), error ?? "refused").run();
   } catch { /* logging never blocks the answer */ }
 });
+
+/** The AI Analyst's instructions, as deployed. Behind the key, so the repository need not be public. */
+analyst.get("/playbook", (c) => c.text(playbook));
 
 /** The live check questions, so the analyst answers exactly what the engine derives from. `?section=ZERO,FIAT` narrows it. */
 analyst.get("/catalog", async (c) => {
