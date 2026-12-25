@@ -156,7 +156,7 @@ What changed since a moment (a date `2026-12-01` or a UTC timestamp `2026-12-01T
 GET /v1/changes?since=2026-12-01T00:00:00Z
 → {
     "poweredBy": "Najm Screener",
-    "since": "2026-12-01T00:00:00Z",
+    "since": "2026-12-01T00:00:00.000Z",
     "until": "2026-12-02T03:00:12.441Z",
     "count": 2,
     "changes": [
@@ -167,7 +167,7 @@ GET /v1/changes?since=2026-12-01T00:00:00Z
 ```
 - `change` is `approved`, `withdrawn`, `copies` (the record carries the new `copies` list), `inherited` (a token with `inheritsFrom` changed because its original's ruling changed, or because the Scholar confirmed its original) or `details` (the token's `name`, `ticker`, `coingeckoId` or CoinMarketCap id was corrected, for example after a rename or a contract migration; the record carries the new values, except the CoinMarketCap id, which is not served). Always match tokens by `assetId`.
 - `ruling` is the record now in force: after a withdrawal it is the earlier approved ruling, or `null` if the token now has none (show "Not yet rated").
-- Keep `until` and send it as `since` next time. `until` stops a minute in the past, so a change made in the last minute arrives with the next sync. A change may occasionally arrive twice (replacing the record again is harmless); none is ever skipped.
+- Keep `until` and send it as `since` next time, exactly as received. A `since` in the future, or a date that does not exist, is refused with `400`. `until` stops a minute in the past, so a change made in the last minute arrives with the next sync. A change may occasionally arrive twice (replacing the record again is harmless); none is ever skipped.
 
 ### `/export.json` and `/export.csv`
 Every current approved ruling in one file, with `generatedAt`, a `bookmark` for your first `/changes` call, a SHA-256 `fingerprint` of the `rulings` array, and the same hash as `contentHash` (`sha256:<fingerprint>`) (CSV: headers `X-SCCF-Date`, `X-SCCF-Bookmark`, `X-SCCF-Fingerprint`, `X-SCCF-Content-Hash`). Use it to confirm you hold an exact copy, and record it to show which set of rulings you used.
