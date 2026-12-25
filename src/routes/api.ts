@@ -11,6 +11,15 @@ const DISCLAIMER = "Preliminary: prepared with AI and not yet reviewed by a Shar
 const STATUSES = ["Halal", "Doubtful", "Haram", "Check the company"];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MOMENT = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z)?$/;
+/**
+ * A date or UTC timestamp as the database compares it (as text, with three digits of milliseconds), or null when it does
+ * not exist (31 February). Without the milliseconds, "…12Z" would sort after "…12.700Z" and that change would be skipped.
+ */
+function moment(raw: string): string | null {
+  if (!MOMENT.test(raw)) return null;
+  const at = new Date(DATE.test(raw) ? `${raw}T00:00:00Z` : raw);
+  return Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== raw.slice(0, 10) ? null : at.toISOString();
+}
 /** Requests one client may make per day (UTC). A daily sync needs a handful. */
 export const DAILY_LIMIT = 1000;
 const RECORD_VERSION = "1";
@@ -209,7 +218,8 @@ api.get("/assets/:id", async (c) => {
 
 api.get("/assets/:id/on/:date", async (c) => {
   const date = c.req.param("date");
-  if (!DATE.test(date)) return c.json({ error: "date must be YYYY-MM-DD", poweredBy: POWERED_BY }, 400);
+  if (!DATE.test(date) || !moment(date)) return c.json({ error: "date must be a real date, YYYY-MM-DD", poweredBy: POWERED_BY }, 400);
+  if (date > new Date().toISOString().slice(0, 10)) return c.json({ error: "date is in the future (dates are UTC)", poweredBy: POWERED_BY }, 400);
   const [ruling] = await currentRulings(c.env.DB, { preliminary: false, assetIds: [c.req.param("id")], asOf: date });
   if (!ruling) return c.json({ error: "No ruling was live on that date", poweredBy: POWERED_BY }, 404);
   return c.json({ poweredBy: POWERED_BY, on: date, ruling });
@@ -278,9 +288,10 @@ const bookmarkNow = () => new Date(Date.now() - BOOKMARK_LAG_MS).toISOString();
  */
 api.get("/changes", async (c) => {
   const db = c.env.DB;
-  const raw = c.req.query("since");
-  if (!raw || !MOMENT.test(raw)) return c.json({ error: "since must be YYYY-MM-DD or a UTC timestamp like 2026-12-01T00:00:00Z", poweredBy: POWERED_BY }, 400);
-  const since = DATE.test(raw) ? `${raw}T00:00:00Z` : raw;
+  const since = moment(c.req.query("since") ?? "");
+  if (!since) return c.json({ error: "since must be YYYY-MM-DD or a UTC timestamp like 2026-12-01T00:00:00Z", poweredBy: POWERED_BY }, 400);
+  // Handing a future moment back as the next bookmark would hide every change until then.
+  if (since > new Date().toISOString()) return c.json({ error: "since is in the future; send the `until` of your last sync", poweredBy: POWERED_BY }, 400);
   // Taken before the query, and never earlier than `since`, so the window only moves forward.
   const lagged = bookmarkNow();
   const until = lagged > since ? lagged : since;

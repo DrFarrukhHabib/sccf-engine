@@ -184,11 +184,31 @@ describe("public API v1", () => {
     expect(body.changes.map((c: any) => c.assetId)).not.toContain("A-6");
     expect(body.until < justNow).toBe(true);
     // A bookmark already ahead of the lag is kept, never moved back.
-    const ahead = new Date(Date.now() + 3_600_000).toISOString();
-    expect(((await (await get(`/v1/changes?since=${ahead.slice(0, 19)}Z`)).json()) as any).until).toBe(`${ahead.slice(0, 19)}Z`);
+    const ahead = new Date(Date.now() - 10_000).toISOString();
+    expect(((await (await get(`/v1/changes?since=${ahead}`)).json()) as any).until).toBe(ahead);
     const exp = (await (await get("/v1/export.json")).json()) as any;
     expect(exp.bookmark < justNow).toBe(true);
   });
+  it("a bookmark sent back without its milliseconds never skips a change of that second", async () => {
+    await db.prepare("INSERT INTO assets (id, name, ticker, class) VALUES ('A-9', 'Same Second Coin', 'SSC', 'UTIL')").run();
+    await ruling("M-9", "A-9", "Halal", "H1", "2026-11-20T09:00:00Z", "2026-11-20T10:00:12.700Z");
+    const has = async (since: string) => ((await (await get(`/v1/changes?since=${since}`)).json()) as any).changes.some((c: any) => c.assetId === "A-9");
+    expect(await has("2026-11-20T10:00:12.441Z")).toBe(true);
+    expect(await has("2026-11-20T10:00:12.4Z")).toBe(true);
+    expect(await has("2026-11-20T10:00:12Z")).toBe(true);
+    expect(await has("2026-11-20T10:00:13Z")).toBe(false);
+  });
+
+  it("refuses a moment that is in the future or does not exist, instead of handing it back as the next bookmark", async () => {
+    for (const since of ["2099-01-01", new Date(Date.now() + 60_000).toISOString(), "2026-13-45", "2026-02-31", "2026-11-20T25:00:00Z"]) {
+      const res = await get(`/v1/changes?since=${since}`);
+      expect(res.status, since).toBe(400);
+      expect(((await res.json()) as any).until, since).toBeUndefined();
+    }
+    for (const day of ["2099-01-01", "2026-02-31"]) expect((await get(`/v1/assets/A-1/on/${day}`)).status, day).toBe(400);
+    expect((await get(`/v1/assets/A-1/on/${new Date().toISOString().slice(0, 10)}`)).status).toBe(200);
+  });
+
   it("on a past date, a ruling later withdrawn is shown for the days it was in force", async () => {
     await db.prepare("INSERT INTO assets (id, name, ticker, class, next_review) VALUES ('A-7', 'History Coin', 'HST', 'UTIL', '2027-05-01')").run();
     await ruling("H-7", "A-7", "Halal", "H1", "2026-11-01T09:00:00Z", "2026-11-01T12:00:00Z");
