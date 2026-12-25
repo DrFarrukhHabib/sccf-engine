@@ -28,3 +28,5 @@ npm run dev     # local server
 ```
 
 Database changes go in `migrations/` as numbered SQL files. Rulings, signatures and events are append-only.
+
+`npm run deploy:cf`, which Cloudflare runs after every merge, first runs the type check and all tests. If one fails, nothing is deployed and the version already live keeps running.
