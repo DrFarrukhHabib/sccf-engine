@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import playbook from "../../docs/checker-playbook.md";
 import type { Bindings } from "../index";
 import { sameKey } from "./analyst";
 import { Refused } from "../review/approve";
@@ -18,6 +19,9 @@ checker.use("*", async (c, next) => {
   await next();
   c.header("Cache-Control", "no-store");
 });
+
+/** The Checker's instructions, as deployed. Behind the key, so the repository need not be public. */
+checker.get("/playbook", (c) => c.text(playbook));
 
 /** What is not yet checked, oldest first: questions, then drafts (up to 40 together), and copies (up to 15). `total` counts everything. */
 checker.get("/queue", async (c) => {

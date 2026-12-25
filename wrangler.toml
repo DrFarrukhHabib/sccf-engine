@@ -3,6 +3,12 @@ main = "src/index.ts"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
 
+# The playbooks in docs/ are built into the engine, so the nightly tasks read them here (GET /analyst/playbook, /checker/playbook).
+[[rules]]
+type = "Text"
+globs = ["**/*.md"]
+fallthrough = true
+
 [[d1_databases]]
 binding = "DB"
 database_name = "sccf"
