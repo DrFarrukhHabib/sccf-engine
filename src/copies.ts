@@ -38,6 +38,8 @@ export const PRIORITY_COPIES = [
   { label: "LINK on Polygon from the Polygon PoS bridge (0x53e0bca35ec356bd5dddfebbd1fc0fd03fabad39; not Chainlink's own contract 0xb0897686c545045afc77cf20ec7a532e3120e0f1)", originalTicker: "LINK", copyTicker: "LINK", kind: "bridged", chainIds: [137] },
   // Added 25 December 2026: BitGo's older cross-chain version. BitGo is leaving LayerZero for Chainlink CCIP, so its exit must be checked.
   { label: "WBTC on BNB Chain and Base, BitGo's LayerZero version (0x0555e30da8f98308edb960aa94c0db47230d2b9c on both; not WBTC's new own contract on BNB Chain, 0x39665e85a68a4d7328b8799135e2ff301a0ca86f). BitGo announced on 4 August 2026 that it is leaving LayerZero, and on the BOB network this version could no longer leave after 15 December 2026. Find out for each chain whether holders can still move or redeem it, and whether the WBTC locked behind it can be verified; if the two chains differ, submit them as two copies", originalTicker: "WBTC", copyTicker: "WBTC", kind: "bridged", chainIds: [8453, 56] },
+  // Added 25 December 2026: the protocol's test finds it blocks the most routes on Optimism.
+  { label: "USDT on Optimism, the older bridged version (0x94b008aa00579c1307b0ef2c499ad98a8ce58e58; not USDT0, 0x01bff41798a0bcf287b996046ca68b395dbc1071, already decided). Find out who holds the USDT behind it, whether holders can still move it back to Ethereum, and whether it is being replaced by USDT0", originalTicker: "USDT", copyTicker: "USDT", kind: "bridged", chainIds: [10] },
 ] as const;
 export const HELD_BY = ["bridge contract", "issuer", "custodian"] as const;
 const TRI = ["yes", "no", "not_found"] as const;
