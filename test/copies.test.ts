@@ -265,6 +265,43 @@ describe("native coins and the priority list", () => {
   });
 });
 
+// The night of 26 December 2026: LINK on Polygon was refused because LINK on BNB Chain had the same ticker.
+describe("several versions of a token under one ticker", () => {
+  const BNB = "0xf8a0bf9cf54bb92f17374d9e9a321e6a111a51bd", POLYGON = "0x53e0bca35ec356bd5dddfebbd1fc0fd03fabad39", WBTC_OFT = "0x0555e30da8f98308edb960aa94c0db47230d2b9c";
+  const link = (chainId: number, address: string, over: Record<string, unknown> = {}) => check({ originalAssetId: "CP-LINK", name: "Bridged LINK", ticker: "LINK", chainIds: [chainId], addresses: [{ chainId, address }], ...over });
+  const waiting = async () => (await analystGet("/analyst/queue")).copies.priority.map((p: any) => p.label.slice(0, 12)) as string[];
+
+  it("a second version is recorded beside the first when the AI Analyst says it is one", async () => {
+    const first = await post("/analyst/copies", link(56, BNB));
+    expect(first.status).toBe(201);
+    expect(await waiting()).toEqual(expect.arrayContaining(["LINK on Poly"]));
+    expect(await waiting()).not.toContain("LINK on BNB ");
+    const refused = await post("/analyst/copies", link(137, POLYGON));
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as any).error).toContain("separateCopy: true");
+    const second = await post("/analyst/copies", link(137, POLYGON, { separateCopy: true }));
+    expect(second.status).toBe(201);
+    expect(((await second.json()) as any).copyId).not.toBe(((await first.json()) as any).copyId);
+    expect(await waiting()).not.toContain("LINK on Poly");
+  });
+
+  it("the same contract is never recorded twice, under any name", async () => {
+    for (const over of [{ separateCopy: true }, { ticker: "LINK.e" }]) {
+      const res = await post("/analyst/copies", link(56, BNB.toUpperCase().replace("0X", "0x"), over));
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as any).error).toMatch(/^Already recorded as CP-LINK-C/);
+    }
+  });
+
+  it("a priority entry with a contract is done once that contract is recorded, whatever name it was given", async () => {
+    await asset("CP-WBTC", "WBTC", "Halal");
+    expect(await waiting()).toContain("WBTC on BNB ");
+    expect((await post("/analyst/copies", check({ originalAssetId: "CP-WBTC", name: "WBTC (LayerZero)", ticker: "wBTC.OFT", chainIds: [8453, 56],
+      addresses: [{ chainId: 8453, address: WBTC_OFT }, { chainId: 56, address: WBTC_OFT }] }))).status).toBe(201);
+    expect(await waiting()).not.toContain("WBTC on BNB ");
+  });
+});
+
 describe("records are append-only", () => {
   it("refuses to change or delete copies, checks, decisions and surveys", async () => {
     for (const sql of ["UPDATE copies SET name = 'x'", "DELETE FROM copy_checks", "UPDATE copy_decisions SET decision = 'inherits'", "DELETE FROM copy_surveys", "DELETE FROM copy_own_assets"])

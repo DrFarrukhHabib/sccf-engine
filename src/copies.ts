@@ -15,7 +15,8 @@ export const NATIVE_ADDRESS = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 
 /**
  * Copies the Scholar asked to be checked first (18 December 2026), in his order: the protocol routes through them.
- * A target is done once a copy with that ticker, of an original with that ticker, exists on one of its chains.
+ * A target is done once a copy with that ticker, of an original with that ticker, exists on one of its chains. A target
+ * that names an `address` is done once that contract is recorded on one of its chains, under whatever name.
  * The tickers only order the AI Analyst's list; each copy is still tied to its original by the original's SCCF id.
  */
 export const PRIORITY_COPIES = [
@@ -34,12 +35,12 @@ export const PRIORITY_COPIES = [
   { label: "Binance-Peg Dai (DAI on BNB Chain)", originalTicker: "DAI", copyTicker: "DAI", kind: "bridged", chainIds: [56] },
   { label: "BTCB (Binance-Peg Bitcoin on BNB Chain)", originalTicker: "BTC", copyTicker: "BTCB", kind: "bridged", chainIds: [56] },
   // Added 25 December 2026: the versions people trade; the protocol refuses LINK on both chains until they are decided.
-  { label: "LINK on BNB Chain from the BNB Chain bridge (0xf8a0bf9cf54bb92f17374d9e9a321e6a111a51bd; not Chainlink's own contract 0x404460c6a5ede2d891e8297795264fde62adbb75)", originalTicker: "LINK", copyTicker: "LINK", kind: "bridged", chainIds: [56] },
-  { label: "LINK on Polygon from the Polygon PoS bridge (0x53e0bca35ec356bd5dddfebbd1fc0fd03fabad39; not Chainlink's own contract 0xb0897686c545045afc77cf20ec7a532e3120e0f1)", originalTicker: "LINK", copyTicker: "LINK", kind: "bridged", chainIds: [137] },
+  { label: "LINK on BNB Chain from the BNB Chain bridge (0xf8a0bf9cf54bb92f17374d9e9a321e6a111a51bd; not Chainlink's own contract 0x404460c6a5ede2d891e8297795264fde62adbb75)", originalTicker: "LINK", copyTicker: "LINK", kind: "bridged", chainIds: [56], address: "0xf8a0bf9cf54bb92f17374d9e9a321e6a111a51bd" },
+  { label: "LINK on Polygon from the Polygon PoS bridge (0x53e0bca35ec356bd5dddfebbd1fc0fd03fabad39; not Chainlink's own contract 0xb0897686c545045afc77cf20ec7a532e3120e0f1)", originalTicker: "LINK", copyTicker: "LINK", kind: "bridged", chainIds: [137], address: "0x53e0bca35ec356bd5dddfebbd1fc0fd03fabad39" },
   // Added 25 December 2026: BitGo's older cross-chain version. BitGo is leaving LayerZero for Chainlink CCIP, so its exit must be checked.
-  { label: "WBTC on BNB Chain and Base, BitGo's LayerZero version (0x0555e30da8f98308edb960aa94c0db47230d2b9c on both; not WBTC's new own contract on BNB Chain, 0x39665e85a68a4d7328b8799135e2ff301a0ca86f). BitGo announced on 4 August 2026 that it is leaving LayerZero, and on the BOB network this version could no longer leave after 15 December 2026. Find out for each chain whether holders can still move or redeem it, and whether the WBTC locked behind it can be verified; if the two chains differ, submit them as two copies", originalTicker: "WBTC", copyTicker: "WBTC", kind: "bridged", chainIds: [8453, 56] },
+  { label: "WBTC on BNB Chain and Base, BitGo's LayerZero version (0x0555e30da8f98308edb960aa94c0db47230d2b9c on both; not WBTC's new own contract on BNB Chain, 0x39665e85a68a4d7328b8799135e2ff301a0ca86f). BitGo announced on 4 August 2026 that it is leaving LayerZero, and on the BOB network this version could no longer leave after 15 December 2026. Find out for each chain whether holders can still move or redeem it, and whether the WBTC locked behind it can be verified; if the two chains differ, submit them as two copies", originalTicker: "WBTC", copyTicker: "WBTC", kind: "bridged", chainIds: [8453, 56], address: "0x0555e30da8f98308edb960aa94c0db47230d2b9c" },
   // Added 25 December 2026: the protocol's test finds it blocks the most routes on Optimism.
-  { label: "USDT on Optimism, the older bridged version (0x94b008aa00579c1307b0ef2c499ad98a8ce58e58; not USDT0, 0x01bff41798a0bcf287b996046ca68b395dbc1071, already decided). Find out who holds the USDT behind it, whether holders can still move it back to Ethereum, and whether it is being replaced by USDT0", originalTicker: "USDT", copyTicker: "USDT", kind: "bridged", chainIds: [10] },
+  { label: "USDT on Optimism, the older bridged version (0x94b008aa00579c1307b0ef2c499ad98a8ce58e58; not USDT0, 0x01bff41798a0bcf287b996046ca68b395dbc1071, already decided). Find out who holds the USDT behind it, whether holders can still move it back to Ethereum, and whether it is being replaced by USDT0", originalTicker: "USDT", copyTicker: "USDT", kind: "bridged", chainIds: [10], address: "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58" },
 ] as const;
 export const HELD_BY = ["bridge contract", "issuer", "custodian"] as const;
 const TRI = ["yes", "no", "not_found"] as const;
@@ -75,6 +76,7 @@ export interface CopySubmission {
   addresses?: unknown;
   summary?: string;
   evidence?: unknown;
+  separateCopy?: unknown;
 }
 
 export interface CheckFacts { backing_held_by: HeldBy; backing_verifiable: Tri; added_feature: Tri }
@@ -136,13 +138,14 @@ export function validateCopy(b: CopySubmission): { error: string } | { value: Cl
     value: {
       copyId: str(b.copyId) || null, originalAssetId, name, ticker, kind: b.kind as CopyKind, backingHeldBy: b.backingHeldBy as HeldBy, backingName,
       backingVerifiable: b.backingVerifiable as Tri, addedFeature: b.addedFeature as Tri, chainIds, addresses, summary, evidence,
+      separateCopy: b.separateCopy === true,
     },
   };
 }
 interface Clean {
   copyId: string | null; originalAssetId: string; name: string; ticker: string; kind: CopyKind; backingHeldBy: HeldBy; backingName: string;
   backingVerifiable: Tri; addedFeature: Tri; chainIds: number[]; addresses: { chainId: number; address: string }[]; summary: string;
-  evidence: { text: string; sourceUrl: string; accessedAt: string }[];
+  evidence: { text: string; sourceUrl: string; accessedAt: string }[]; separateCopy: boolean;
 }
 
 const APPROVED_STATUS = `SELECT r.status FROM rulings r JOIN signatures s ON s.ruling_id = r.id AND s.role IN ('approved', 'standing')
@@ -163,9 +166,18 @@ export async function submitCopyCheck(db: D1Database, v: Clean, now = new Date()
     ).bind(copyId).first();
     if (waiting) throw new Conflict(`${copyId} already has a check waiting for the Scholar`);
   } else {
-    const dup = await db.prepare("SELECT id FROM copies WHERE original_asset_id = ? AND UPPER(ticker) = UPPER(?) AND kind = ? AND is_native = ?")
+    // The contract is the copy: the same one is never recorded twice, whatever it is called.
+    const same = await db.prepare(
+      `SELECT k.copy_id AS id, c.original_asset_id AS original FROM copy_checks k JOIN copies c ON c.id = k.copy_id, json_each(k.addresses) x
+       WHERE EXISTS (SELECT 1 FROM json_each(?) y WHERE json_extract(y.value, '$.chainId') = json_extract(x.value, '$.chainId')
+         AND json_extract(y.value, '$.address') = LOWER(json_extract(x.value, '$.address'))) LIMIT 1`,
+    ).bind(JSON.stringify(v.addresses)).first<{ id: string; original: string }>();
+    if (same) throw new Conflict(same.original === v.originalAssetId ? `Already recorded as ${same.id}: resubmit with copyId ${same.id}`
+      : `This contract is already recorded as ${same.id}, a copy of ${same.original}`);
+    // One ticker can name several versions of a token (LINK from two bridges, 26 December 2026): each is its own copy.
+    const dup = v.separateCopy ? null : await db.prepare("SELECT id FROM copies WHERE original_asset_id = ? AND UPPER(ticker) = UPPER(?) AND kind = ? AND is_native = ?")
       .bind(v.originalAssetId, v.ticker, v.kind === "native" ? "bridged" : v.kind, v.kind === "native" ? 1 : 0).first<{ id: string }>();
-    if (dup) throw new Conflict(`Already recorded as ${dup.id}: resubmit with copyId ${dup.id}`);
+    if (dup) throw new Conflict(`${dup.id} has the same ticker: if this is that copy, resubmit with copyId ${dup.id}; if it is another version (another bridge or other backing), send separateCopy: true`);
     const n = await db.prepare("SELECT COUNT(*) AS n FROM copies WHERE original_asset_id = ?").bind(v.originalAssetId).first<{ n: number }>();
     copyId = `${v.originalAssetId}-C${String((n?.n ?? 0) + 1).padStart(2, "0")}`;
     stmts.push(db.prepare("INSERT INTO copies (id, original_asset_id, name, ticker, kind, is_native, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
@@ -282,10 +294,13 @@ export async function copyQueue(db: D1Database, limit = SURVEY_BATCH) {
   ).bind(limit).all()).results;
   // Priority copies not yet submitted (any state), in the Scholar's order. One query for all of them.
   const have = (await db.prepare(
-    `SELECT UPPER(o.ticker) AS original, UPPER(c.ticker) AS copy, k.chain_ids
+    `SELECT UPPER(o.ticker) AS original, UPPER(c.ticker) AS copy, k.chain_ids, k.addresses
      FROM copies c JOIN assets o ON o.id = c.original_asset_id JOIN copy_checks k ON k.copy_id = c.id`,
-  ).all<{ original: string; copy: string; chain_ids: string }>()).results.map((r) => ({ ...r, chains: JSON.parse(r.chain_ids) as number[] }));
-  const priority = PRIORITY_COPIES.filter((t) => !have.some((h) => h.original === t.originalTicker && h.copy === t.copyTicker
+  ).all<{ original: string; copy: string; chain_ids: string; addresses: string }>()).results
+    .map((r) => ({ ...r, chains: JSON.parse(r.chain_ids) as number[], at: JSON.parse(r.addresses) as { chainId: number; address: string }[] }));
+  const priority = PRIORITY_COPIES.filter((t) => !have.some((h) => "address" in t
+    ? h.at.some((a) => a.address.toLowerCase() === t.address && (t.chainIds as readonly number[]).includes(a.chainId))
+    : h.original === t.originalTicker && h.copy === t.copyTicker
     && h.chains.some((id) => (t.chainIds as readonly number[]).includes(id))));
   return { returned, priority, survey, surveyPaused, unchecked };
 }
