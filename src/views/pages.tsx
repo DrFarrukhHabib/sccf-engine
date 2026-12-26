@@ -266,7 +266,7 @@ export const HealthBox = ({ h, alertTest = null }: { h: Health; alertTest?: { ki
         ? <p class="health-line">Test email sent. Check your inbox (and spam folder).</p>
         : <p class="health-line flag">Test email not sent: {alertTest.kind === "skipped" ? "the Brevo key or sender address is not set in Cloudflare yet." : `Brevo refused it (${alertTest.why}).`}</p>)}
       {issues.length === 0
-        ? <p class="health-line">The AI Analyst, nightly job, backup, market ranking and returned tokens are on time, and database usage is well within the free plan.</p>
+        ? <p class="health-line">The AI Analyst, nightly job, backup, market ranking and returned tokens are on time, and database usage is well within the plan.</p>
         : <ul class="health-lines">{issues.map((c) => <li class={`h-${c.level}`}><span class="dot" aria-hidden="true"></span><b>{c.label}:</b> {c.reason}</li>)}</ul>}
       <details><summary>All checks</summary>
         <ul class="health-lines">{h.checks.map((c) => <li class={`h-${c.level}`}><span class="dot" aria-hidden="true"></span><b>{c.label}:</b> {c.reason}</li>)}</ul>

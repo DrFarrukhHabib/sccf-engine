@@ -18,8 +18,9 @@ Code: `src/health.ts`, `src/usage.ts`. Results are stored in `job_runs` (job `he
 
 If the daily check itself has not run for 26 hours, the box turns amber and says so.
 
-Free-plan limits used (Cloudflare documentation, checked 10 December 2026): 5 million rows read and 100,000 rows
-written per day for the whole account, reset at 00:00 UTC; 500 MB per database; 5 GB for the account.
+Amounts used (Cloudflare documentation, checked 26 December 2026; the account is on the Workers Paid plan since
+25 December 2026): 25 billion rows read and 50 million rows written a month, compared per day as a thirtieth of that;
+10 GB per database; 5 GB stored for the account. Above these amounts nothing stops, but Cloudflare charges for it.
 
 ## Connecting database usage (one-time)
 
