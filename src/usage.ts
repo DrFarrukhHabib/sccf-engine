@@ -1,7 +1,7 @@
 /**
- * Database usage against the Workers Free plan's D1 limits (checked 10 Dec 2026 on developers.cloudflare.com):
- * 5 million rows read and 100,000 rows written per day for the whole account (reset 00:00 UTC; queries fail once
- * a limit is reached), 500 MB per database, 5 GB for the account.
+ * Database usage against what the Workers Paid plan includes (since 25 December 2026; checked the next day on
+ * developers.cloudflare.com): 25 billion rows read and 50 million written a month, 5 GB stored. Nothing stops above
+ * these amounts, but Cloudflare charges for it. Compared per day: a thirtieth of the month. A database holds at most 10 GB.
  *
  * The database's own size comes from D1's per-query result (meta.size_after) and needs no setup. Daily reads and
  * writes come only from Cloudflare's GraphQL Analytics API, which needs two Worker secrets: CF_ACCOUNT_ID and
@@ -10,7 +10,7 @@
 import type { Check, Level } from "./health";
 import { worst } from "./health";
 
-export const LIMITS = { rowsRead: 5_000_000, rowsWritten: 100_000, dbBytes: 500_000_000, accountBytes: 5_000_000_000 };
+export const LIMITS = { rowsRead: Math.floor(25_000_000_000 / 30), rowsWritten: Math.floor(50_000_000 / 30), dbBytes: 10_000_000_000, accountBytes: 5_000_000_000 };
 /** Early warning, then danger, as a share of a limit. */
 export const AMBER_SHARE = 0.6;
 export const RED_SHARE = 0.85;
@@ -83,7 +83,7 @@ export async function usageCheck(env: UsageEnv, now: Date, f?: Fetch): Promise<C
   const parts: string[] = [];
   const size = (await env.DB.prepare("SELECT 1").run()).meta.size_after ?? 0;
   levels.push(levelOf(size, LIMITS.dbBytes));
-  const sizeText = `database ${mb(size)} of 500 MB (${pct(size, LIMITS.dbBytes)})`;
+  const sizeText = `database ${mb(size)} of 10 GB (${pct(size, LIMITS.dbBytes)})`;
 
   if (!env.CF_ACCOUNT_ID || !env.CF_ANALYTICS_TOKEN) {
     return { ...base, level: worst([...levels, "amber"]),
@@ -99,14 +99,14 @@ export async function usageCheck(env: UsageEnv, now: Date, f?: Fetch): Promise<C
   const reads = Math.max(0, ...usage.days.map((d) => d.rowsRead));
   const writes = Math.max(0, ...usage.days.map((d) => d.rowsWritten));
   levels.push(levelOf(reads, LIMITS.rowsRead), levelOf(writes, LIMITS.rowsWritten));
-  parts.push(`busiest day ${count(reads)} of 5M rows read (${pct(reads, LIMITS.rowsRead)}) and ${count(writes)} of 100,000 written (${pct(writes, LIMITS.rowsWritten)})`);
+  parts.push(`busiest day ${count(reads)} of ${count(LIMITS.rowsRead)} rows read (${pct(reads, LIMITS.rowsRead)}) and ${count(writes)} of ${count(LIMITS.rowsWritten)} written (${pct(writes, LIMITS.rowsWritten)})`);
   parts.push(sizeText);
   if (usage.storageBytes !== null) {
     levels.push(levelOf(usage.storageBytes, LIMITS.accountBytes));
     parts.push(`account storage ${mb(usage.storageBytes)} of 5 GB (${pct(usage.storageBytes, LIMITS.accountBytes)})`);
   }
   const level = worst(levels);
-  const lead = level === "red" ? "Close to a free-plan limit: " : level === "amber" ? "Early warning, over 60% of a free-plan limit: " : "";
+  const lead = level === "red" ? "Close to what the plan includes: " : level === "amber" ? "Early warning, over 60% of what the plan includes: " : "";
   const text = parts.join("; ");
   return { ...base, level, reason: `${lead}${lead ? text : text.charAt(0).toUpperCase() + text.slice(1)}.` };
 }

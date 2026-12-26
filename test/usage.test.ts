@@ -28,30 +28,34 @@ describe("database usage check", () => {
   it("still reports reads and writes when Cloudflare refuses the storage question", async () => {
     const c = await usageCheck(ENV, NOW, answer([["2026-12-09", 1_000_000, 100]], "refuse"));
     expect(c.level).toBe("green");
-    expect(c.reason).toMatch(/^Busiest day 1\.0M of 5M rows read \(20%\)/);
+    expect(c.reason).toMatch(/^Busiest day 1\.0M of 833\.3M rows read \(0%\)/);
     expect(c.reason).not.toMatch(/account storage/);
   });
 
   it("is green well inside the limits and says the numbers in one line", async () => {
     const c = await usageCheck(ENV, NOW, answer([["2026-12-09", 1_200_000, 3_400]], [["2026-12-10", "a", 12_000_000]]));
     expect(c.level).toBe("green");
-    expect(c.reason).toMatch(/^Busiest day 1\.2M of 5M rows read \(24%\) and 3,400 of 100,000 written \(3%\); database \d+ MB of 500 MB \(\d+%\); account storage 12 MB of 5 GB \(0%\)\.$/);
+    expect(c.reason).toMatch(/^Busiest day 1\.2M of 833\.3M rows read \(0%\) and 3,400 of 1\.7M written \(0%\); database \d+ MB of 10 GB \(\d+%\); account storage 12 MB of 5 GB \(0%\)\.$/);
   });
 
   it("warns at 60% of a limit and turns red at 85%", async () => {
-    const amber = await usageCheck(ENV, NOW, answer([["2026-12-09", 3_100_000, 100]]));
+    const amber = await usageCheck(ENV, NOW, answer([["2026-12-09", 520_000_000, 100]]));
     expect(amber.level).toBe("amber");
-    expect(amber.reason).toMatch(/^Early warning, over 60% of a free-plan limit: busiest day 3\.1M of 5M rows read \(62%\)/);
-    const red = await usageCheck(ENV, NOW, answer([["2026-12-09", 100, 90_000]]));
+    expect(amber.reason).toMatch(/^Early warning, over 60% of what the plan includes: busiest day 520\.0M of 833\.3M rows read \(62%\)/);
+    const red = await usageCheck(ENV, NOW, answer([["2026-12-09", 100, 1_500_000]]));
     expect(red.level).toBe("red");
-    expect(red.reason).toMatch(/^Close to a free-plan limit: .*90,000 of 100,000 written \(90%\)/);
+    expect(red.reason).toMatch(/^Close to what the plan includes: .*1\.5M of 1\.7M written \(90%\)/);
     expect((await usageCheck(ENV, NOW, answer([["2026-12-09", 0, 0]], [["2026-12-10", "a", 4_500_000_000]]))).level).toBe("red");
+  });
+
+  it("a day that used up the old free plan is no longer an alarm (25 December 2026)", async () => {
+    expect((await usageCheck(ENV, NOW, answer([["2026-12-09", 5_400_000, 9_000]]))).level).toBe("green");
   });
 
   it("is amber, with the database size, when the analytics token is not set or Cloudflare refuses", async () => {
     const missing = await usageCheck({ DB: env.DB }, NOW);
     expect(missing.level).toBe("amber");
-    expect(missing.reason).toMatch(/not connected yet .*database \d+ MB of 500 MB/);
+    expect(missing.reason).toMatch(/not connected yet .*database \d+ MB of 10 GB/);
     const refused = await usageCheck(ENV, NOW, async () => new Response("no", { status: 403 }));
     expect(refused.level).toBe("amber");
     expect(refused.reason).toMatch(/Could not read daily reads and writes from Cloudflare \(Cloudflare answered 403\)/);
