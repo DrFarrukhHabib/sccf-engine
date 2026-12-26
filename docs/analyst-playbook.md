@@ -133,7 +133,8 @@ The protocol swaps only on six chains: Ethereum (chain id 1), Optimism (10), BNB
 - `backingHeldBy`: `bridge contract`, `issuer` or `custodian`; `backingName`: which one (for example "Arbitrum canonical bridge", "Binance").
 - `backingVerifiable`: `yes` if anyone can confirm the backing (on-chain, or the issuer's published reserves), `no` if it is lost or cannot be confirmed, `not_found` if you could not tell.
 - `addedFeature`: `yes` if the copy adds yield or another feature, otherwise `no` or `not_found`.
-- `chainIds` (from the six) and `addresses` (`[{chainId, address}]`, one per chain at least), as found in the docs or on a block explorer. They are kept as unchecked references; still copy them exactly.
+- `chainIds` (from the six) and `addresses` (`[{chainId, address}]`, one per chain at least), as found in the docs or on a block explorer. They are kept as unchecked references; still copy them exactly. The contract identifies the copy: one already recorded is refused with its `copyId`.
+- `separateCopy`: send `true` only when the engine says that another copy has the same ticker and yours is a different version (another bridge or other backing, such as LINK on Polygon beside LINK on BNB Chain). Always give the ticker the contract itself shows; never invent another name to avoid the refusal.
 - `summary`: one to three plain sentences for the Scholar.
 - `evidence`: at least two different pages, each `{text, sourceUrl, accessedAt}`.
 

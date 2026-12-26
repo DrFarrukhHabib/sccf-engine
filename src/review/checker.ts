@@ -128,7 +128,7 @@ const noteOf = (summary: string, problems: Problem[], instruction?: string) =>
     + (instruction ? ` The Scholar's latest instruction on this token still applies: "${instruction}"` : "");
 
 /** Records the Checker's verdict on one draft; a returned draft goes back to the AI Analyst's redraft list. */
-export async function recordCheck(db: D1Database, id: string, b: VerdictBody): Promise<{ verdict: Verdict; reason?: string; confirmed?: boolean }> {
+export async function recordCheck(db: D1Database, id: string, b: VerdictBody): Promise<{ verdict: Verdict; reason?: string; published?: boolean }> {
   const { summary, problems, opened } = verdictOf(b);
   const r = await getRuling(db, id);
   await assertOpen(db, r);
@@ -160,11 +160,13 @@ export async function recordCheck(db: D1Database, id: string, b: VerdictBody): P
     ] : []),
   ]);
   // An unchanged re-review with new text waited only for this pass. Anything else stays with the Scholar.
-  let confirmed = false;
+  let published: boolean | undefined;
   if (verdict === "passed" && r.review_type === "Re-review") {
-    try { await standingConfirm(db, id); confirmed = true; } catch (e) { if (!(e instanceof Refused)) throw e; }
+    // The Checker reports which of the two happened, so the answer says it plainly.
+    try { await standingConfirm(db, id); published = true; }
+    catch (e) { if (!(e instanceof Refused)) throw e; published = false; reason = `Not published, it waits for the Scholar: ${e.message}`; }
   }
-  return { verdict, ...(reason ? { reason } : {}), ...(confirmed ? { confirmed } : {}) };
+  return { verdict, ...(reason ? { reason } : {}), ...(published === undefined ? {} : { published }) };
 }
 
 /** Everything the Checker needs to test one question: what the Scholar will see, the research behind it, and each finished answer. */

@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import fixture from "./fixtures/catalog-v1.json";
 import { app } from "../src/index";
 import { importCatalog } from "../src/catalog/load";
-import { approve, reopen } from "../src/review/approve";
+import { approve, reopen, returnWithNote } from "../src/review/approve";
 
 // Unchanged re-reviews are confirmed under the Scholar's standing approval (his decision of 10 December 2026, review item 12).
 const db = env.DB;
@@ -91,7 +91,7 @@ describe("a re-review with the same result but a changed record", () => {
     expect(re.standing.confirmed).toBe(false);
     expect(re.standing.reason).toContain(`New address on Ethereum: 0x${"b".repeat(40)}`);
     expect(re.standing.reason).toContain("Address no longer listed on Ethereum: 0x0000000000000000000000000000000000000001");
-    expect((await check(re.rulingId)).confirmed).toBeUndefined();
+    expect((await check(re.rulingId)).published).toBe(false);
     expect(await signature(re.rulingId)).toBeNull();
   });
 
@@ -108,7 +108,7 @@ describe("a re-review with the same result but a changed record", () => {
     const re = await draft("FC-3", { publicFields: { ...PUB, why: "It pays for a real service that anyone can use." } });
     expect(re.standing).toEqual({ confirmed: false, reason: "Nothing changed but the public text: it is confirmed once the Checker has passed it" });
     expect(await signature(re.rulingId)).toBeNull();
-    expect(await check(re.rulingId)).toEqual({ verdict: "passed", confirmed: true });
+    expect(await check(re.rulingId)).toEqual({ verdict: "passed", published: true });
     expect(await signature(re.rulingId)).toEqual({ role: "standing" });
   });
 
@@ -119,7 +119,19 @@ describe("a re-review with the same result but a changed record", () => {
     expect(await signature(re.rulingId)).toBeNull();
     const again = await draft("FC-4", { supersedes: re.rulingId, publicFields: { ...PUB, how: "Use it for storage and other permissible activities." } });
     expect(again.standing.confirmed).toBe(false);
-    expect((await check(again.rulingId)).confirmed).toBe(true);
+    expect((await check(again.rulingId)).published).toBe(true);
+  });
+
+  it("a redraft that follows his own note waits for him, and the Checker is told so (World Liberty, 26 December 2026)", async () => {
+    await published("FC-10");
+    const first = await draft("FC-10", { publicFields: { ...PUB, why: "Another reason." } });
+    await returnWithNote(db, first.rulingId, "Keep it Halal, with the old reason.");
+    const again = await draft("FC-10", { supersedes: first.rulingId, publicFields: { ...PUB, why: "A real service that people pay for." } });
+    expect(again.standing.confirmed).toBe(false);
+    const said = await check(again.rulingId);
+    expect(said).toMatchObject({ verdict: "passed", published: false });
+    expect(said.reason).toMatch(/^Not published, it waits for the Scholar/);
+    expect(await signature(again.rulingId)).toBeNull();
   });
 
   it("text the Checker marks for the Scholar stays with him", async () => {
@@ -135,7 +147,7 @@ describe("a re-review with the same result but a changed record", () => {
     expect(other.status).not.toBe("Halal");
     const back = await draft("FC-6");
     expect(back.standing.confirmed).toBe(false);
-    expect((await check(back.rulingId)).confirmed).toBeUndefined();
+    expect((await check(back.rulingId)).published).toBe(false);
     expect(await signature(back.rulingId)).toBeNull();
   });
 
